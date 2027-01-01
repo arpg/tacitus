@@ -1858,6 +1858,42 @@ function closeToday() {
   }
 }
 
+// A row of Today's list answers a sideways swipe on a touch screen (docs/webchat.md, The action list and the item's
+// thread): to the right its closing choice (Done, or No reply needed where it has no Done), to the left Later until
+// tomorrow, each only where the row's menu has it. The row follows the finger over the word of the choice. Let go past a
+// third of its width, or with a flick, and it slides off and the choice is made as its button makes it (choose); a
+// shorter swipe springs back. A drag up or down scrolls, and the screen's left 24 px are the phone's own back swipe.
+function rowSwipe() {
+  let g = null; // the touch under way: its row (li), its item and the choice each way; once it swipes, the row's width (w), how far it is (dx) and its speed (v)
+  const lean = (li, dx, word, cls) => { li.className = li.className.replace(/ (swipe|drag|past|off|left)\b/g, '') + cls; li.dataset.swipe = word; li.style.setProperty('--dx', dx); };
+  onTouch($('thread-list'), (e) => {
+    const { clientX: x, clientY: y } = e.touches[0], li = e.touches.length === 1 && x > 24 && e.target.closest('.h-list .h-block.has-menu'), it = li && listed(li.dataset.ref);
+    const pick = (...ids) => ids.map((id) => rowActs(it).find((c) => c.id === id)).find(Boolean);
+    g = it ? { li, it, x0: x, y0: y, x, t: e.timeStamp, v: 0, right: pick('done', 'not_needed'), left: pick('later') } : null;
+  }, (e) => {
+    if (!g) return;
+    const { clientX: x, clientY: y } = e.touches[0], dx = x - g.x0, c = dx > 0 ? g.right : g.left;
+    if (!g.w && (!c || Math.abs(dx) < 1.5 * Math.abs(y - g.y0))) { g = null; return; } // the first move: up or down scrolls, and a row goes only toward a choice it has
+    Object.assign(g, { w: g.li.offsetWidth, c, dx: c ? dx : 0, v: (x - g.x) / Math.max(1, e.timeStamp - g.t), x, t: e.timeStamp });
+    lean(g.li, `${g.dx}px`, c ? c.label : '', ` swipe drag${Math.abs(g.dx) > g.w / 3 ? ' past' : ''}${dx < 0 ? ' left' : ''}`);
+  }, (e) => {
+    const s = g, v = s && e.timeStamp - s.t <= 100 ? s.v : 0; // a finger that rested before it let go did not flick
+    g = null;
+    if (!s || !s.w) return;
+    letGo(); // no click follows a swipe: what waited for one draws now
+    const ref = refOf(s.it), left = s.dx < 0, go = e.type === 'touchend' && s.c && Math.abs(s.dx) > (v * s.dx > 0 && Math.abs(v) > .5 ? 40 : s.w / 3);
+    S.swiped = go ? { ref, word: s.c.label, cls: ` swipe past off${left ? ' left' : ''}` } : null;
+    lean(s.li, `${go ? (left ? -s.w : s.w) : 0}px`, s.c ? s.c.label : '', ` swipe${go ? ' past' : ''}${left ? ' left' : ''}`);
+    drawLater(async () => { // once it has slid: the choice, as a tap on it (a left swipe is Later's Tomorrow), and the row as it is now
+      const out = go ? await choose(s.it, s.c, left ? 'tomorrow' : undefined) : null, a = S.homeActed.get(ref);
+      if (out && out.ok && left && a) a.day = (s.c.options || []).find((o) => o.arg === 'monday'); // beside Undo: Later's other near day
+      S.swiped = null;
+      drawItem(ref);
+      if (out && !out.ok) toast(out.said || 'That did not work.');
+    }, 180);
+  });
+}
+
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 
@@ -1914,18 +1950,20 @@ const svgEl = (tag, attrs, ...kids) => {
 const itemHash = (ref) => `#/item/${enc(ref)}`;
 const busyOn = (it, x) => it.state === 'working' || ((x.note || {}).last || {}).state === 'working' || Boolean((S.homeActed.get(refOf(it)) || {}).busy);
 const pushNamed = (it) => Boolean(S.named) && [...S.named].some((n) => refOf(it) === n || refOf(it).endsWith(`:${n}`));
+const rowActs = (it, x = S.homeCards.get(refOf(it)) || it) => (x.pending ? [] : x.acts || it.acts || []);
 const homeItem = (it) => {
   const ref = refOf(it), a = S.homeActed.get(ref), sel = S.item === ref, row = DONE_KINDS.has(it.kind);
-  if (a && !a.back) { // its line in its place, Undo while the window runs
+  if (a && !a.back) { // its line in its place, Undo while the window runs (and Later's other near day, after a swipe to tomorrow)
     undoTick();
     return h('li', { class: 'h-block h-gone', 'data-ref': ref }, h('p', { class: 'h-said', role: 'status' }, a.said),
       a.undo ? h('p', { class: 'h-undo' }, h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/undo`, onclick: () => undoItem(ref, a.undo) }, 'Undo'),
+        a.day ? h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/day`, onclick: () => undoItem(ref, a.undo).then(() => a.back && homeAct(a.it, 'later', a.day.arg)) }, a.day.label) : null,
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
-  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it);
+  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it), off = busy && S.swiped && S.swiped.ref === ref ? S.swiped : null; // swiped off: out of sight until the bot answers
   // The open item draws its own buttons (actsPart), so its row shows no menu while it is open.
-  const acts = !x.pending ? x.acts || it.acts || [] : [], menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
-  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}`, 'data-ref': ref },
+  const acts = rowActs(it, x), menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
+  return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}${off ? off.cls : ''}`, 'data-ref': ref, 'data-swipe': off && off.word },
     h('a', { class: row ? 'h-row' : 'req-head h-item', href: itemHash(ref), 'aria-current': sel ? 'true' : null, title: row ? null : it.title,
       'data-key': `${ref}/head`, 'data-pane': 'head', onclick: (e) => { e.preventDefault(); openItem(ref); } },
     ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant), h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
@@ -6565,6 +6603,7 @@ async function init() {
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => { S.leaving = ''; if (!S.halted) route(); }); // a stopped app renders nothing
   trayPull();
+  rowSwipe();
   $('today-close').addEventListener('click', closeToday);
   $('thread-list').addEventListener('scroll', () => {
     if (todayVisible()) S.todayScroll = $('thread-list').scrollTop;

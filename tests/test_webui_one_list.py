@@ -19,12 +19,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    _request, app, browser, open_item, open_today, reply_quiet, settled, stub_factory, wait_for,
+    _request, app, browser, finger, open_item, open_today, reply_quiet, settled, stub_factory, wait_for,
 )
 from test_webui_case_briefing import a_case  # noqa: E402
 
@@ -426,4 +428,167 @@ def test_with_one_list_off_a_draft_thrown_away_leaves_no_word_of_it(app):
     expect(pane.locator("[data-part='choices'] .btn").first).to_have_text("Draft")  # the item's own choices are back
     expect(pane.locator("[data-part='req']")).to_have_count(0)
     expect(pane.get_by_text("Drafting the reply.")).to_have_count(0)
+    assert not errors, errors
+
+
+# A row of Today for page.evaluate: [its left edge, the word under it, that word's colour, whether it is past a third, swiped].
+SWIPED = """(li) => { const b = getComputedStyle(li, '::before'), cl = li.classList;
+  return [Math.round(li.getBoundingClientRect().left), cl.contains('swipe') ? JSON.parse(b.content) : '', b.color, cl.contains('past'), cl.contains('swipe')]; }"""
+COLOUR = """(name) => { const el = document.body.appendChild(document.createElement('i')); el.style.color = `var(${name})`;
+  const c = getComputedStyle(el).color; el.remove(); return c; }"""
+
+
+def swipe_app(app, size, **kw):
+    """(page, stub, errors, touch, at): one list's Today at rest on a touch
+    screen; at(ref) is [x, y, width] of a row, y its middle."""
+    page, stub, errors, _state = one_list_app(app, viewport={"width": size[0], "height": size[1]},
+                                              context={"has_touch": True, "is_mobile": True, "device_scale_factor": 2, **CLOCK}, **kw)
+    if size[0] < 900:
+        wait_for(lambda: page.evaluate("getComputedStyle($('today-tray')).transform"), equals="none")  # the tray has come up
+
+    def at(ref):
+        box = row_of(page, ref).bounding_box()
+        return round(box["x"]), round(box["y"] + box["height"] / 2), box["width"]
+    return page, stub, errors, finger(page), at
+
+
+def acts_of(stub):
+    return [(a["ref"], a["choice"], a.get("arg")) for a in stub.acts]
+
+
+@pytest.mark.parametrize("size", [(382, 678), (1187, 857)], ids=["382x678", "1187x857"])
+def test_a_row_of_today_follows_a_sideways_swipe_and_makes_its_choice(app, size):
+    """On a touch screen (the tray on a phone, the column beside chat on a
+    wide one) a row follows the finger with the word of the choice under
+    it, muted until a third of the row's width. Let go before that, it
+    springs back and nothing is sent. Past it, right is the row's Done and
+    left is Later until tomorrow, each as its button makes it: the row is
+    its line with Undo. After a left swipe the line offers Monday too."""
+    from playwright.sync_api import expect
+    page, stub, errors, touch, at = swipe_app(app, size)
+    muted, text = page.evaluate(COLOUR, "--muted"), page.evaluate(COLOUR, "--text")
+    ref, row = "item:deadline-w1", row_of(page, "item:deadline-w1")
+    x0, y, w = at(ref)
+    third = int(w / 3)
+
+    def drag(from_x, steps, ms=200):
+        touch(from_x, y)
+        for dx, want in steps:
+            touch(from_x + dx, y, ms=ms)
+            wait_for(lambda: row.evaluate(SWIPED), equals=[x0 + dx, *want, True])
+
+    drag(x0 + 60, [(40, ("Done", muted, False)), (third + 20, ("Done", text, True)), (third - 20, ("Done", muted, False))])
+    touch(ms=200)  # short of a third: it springs back
+    wait_for(lambda: row.evaluate(SWIPED), equals=[x0, "", text, False, False])
+    drag(x0 + w - 60, [(-40, ("Later", muted, False)), (-third - 20, ("Later", text, True)), (-20, ("Later", muted, False))])
+    touch(ms=200)
+    wait_for(lambda: row.evaluate(SWIPED), equals=[x0, "", text, False, False])
+    drag(x0 + 60, [(40, ("Done", muted, False)), (third + 20, ("Done", text, True))])
+    touch(ms=200)  # past a third: Done, as its button
+    expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
+    expect(row.get_by_role("button", name="Undo")).to_be_visible()
+    expect(row.get_by_role("button", name="Monday")).to_have_count(0)
+    wait_for(lambda: acts_of(stub), equals=[(ref, "done", None)])  # and the two short swipes sent nothing
+    ref, row = "reply:response-r1", row_of(page, "reply:response-r1")
+    x0, y, w = at(ref)
+    days = page.evaluate("(ref) => listed(ref).acts.find((c) => c.id === 'later').options.map((o) => o.arg)", ref)
+    touch(x0 + w - 60, y)  # a flick to the left: short, and fast
+    touch(x0 + w - 90, y)
+    touch(x0 + w - 120, y)
+    touch()
+    expect(row.locator(".h-said")).to_have_text("Later. It comes back tomorrow, or sooner if new mail arrives.")
+    expect(row.get_by_role("button", name="Undo")).to_be_visible()
+    wait_for(lambda: acts_of(stub)[1:], equals=[(ref, "later", "tomorrow")])
+    expect(page.locator("#item")).to_be_hidden()  # a swipe opens nothing
+    if "monday" in days:  # Later has Monday on every day but a Sunday, when tomorrow is Monday
+        row.get_by_role("button", name="Monday").click()
+        expect(row.locator(".h-said")).to_have_text("Later. It comes back on Monday, or sooner if new mail arrives.")
+        wait_for(lambda: (len(stub.undos), acts_of(stub)[2:]), equals=(1, [(ref, "later", "monday")]))
+        expect(row.get_by_role("button", name="Undo")).to_be_visible()
+    expect(row.get_by_role("button", name="Monday")).to_have_count(0)
+    assert not errors, errors
+
+
+def test_a_swipe_takes_only_a_choice_the_row_has_and_leaves_the_scroll_the_edge_and_a_tap_alone(app):
+    """A row with no Later does not move left; a card that waits for Send
+    and a letter do not swipe at all; a swipe from the 24 px at the
+    screen's left edge is the phone's own; the mouse does not swipe; a
+    drag up scrolls the list; a tap still opens the row."""
+    from playwright.sync_api import expect
+    page, stub, errors, touch, at = swipe_app(app, (382, 420))
+    page.evaluate("() => { window.__x = 0; addEventListener('touchmove', (e) => { __x = Math.round(e.touches[0].clientX); }, true); }")
+
+    def stays(ref, from_x, dx):
+        """A slow drag of `dx` on the row from `from_x`: the row keeps its place."""
+        row = row_of(page, ref)
+        row.scroll_into_view_if_needed()
+        x0, y, _w = at(ref)
+        touch(from_x, y)
+        for part in (.25, .5, .75, 1):
+            touch(from_x + dx * part, y, ms=200)
+        wait_for(lambda: page.evaluate("__x"), equals=from_x + dx)  # the page has had the whole drag
+        wait_for(lambda: row.evaluate(SWIPED)[::4], equals=[x0, False])
+        touch(ms=200)
+
+    stays("proposal:task-s2", 300, -200)  # Done and Not done: no Later
+    stays("request:w41", 100, 200)  # its card waits for Send
+    stays("request:w41", 300, -200)
+    stays("letter:lc-made-up-1", 100, 200)
+    stays("letter:lc-made-up-1", 300, -200)
+    ref, row = "reply:response-r2", row_of(page, "reply:response-r2")
+    stays(ref, 20, 220)  # from the screen's left edge
+    x0, y, _w = at(ref)
+    page.mouse.move(100, y)  # the mouse
+    page.mouse.down()
+    page.mouse.move(300, y, steps=4)
+    wait_for(lambda: row.evaluate(SWIPED)[::4], equals=[x0, False])
+    page.mouse.move(300, 5)
+    page.mouse.up()
+    top = page.evaluate("$('thread-list').scrollTop")
+    touch(200, y)  # a drag up, a little sideways: the list scrolls
+    for up in (30, 60, 90):
+        touch(200 + up / 3, y - up, ms=200)
+    touch(ms=200)
+    wait_for(lambda: page.evaluate("$('thread-list').scrollTop") > top)
+    wait_for(lambda: row.evaluate(SWIPED)[4], equals=False)
+    settled(page)
+    x0, y, _w = at(ref)
+    touch(x0 + 100, y)  # past a third to the right: this one is a swipe
+    for dx in (60, 120, 180):
+        touch(x0 + 100 + dx, y, ms=200)
+    touch(ms=200)
+    expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
+    wait_for(lambda: acts_of(stub), equals=[(ref, "done", None)])  # the one choice made
+    row_of(page, "proposal:task-s2").scroll_into_view_if_needed()
+    _x0, y, _w = at("proposal:task-s2")
+    touch(200, y)  # a tap opens the row
+    touch()
+    expect(page.locator("#item .i-ctx[data-item='proposal:task-s2']")).to_be_visible()
+    assert not errors, errors
+
+
+def test_a_swiped_row_stays_off_until_the_bot_answers_and_a_refusal_brings_it_back(app):
+    from playwright.sync_api import expect
+    page, stub, errors, touch, at = swipe_app(app, (382, 678))
+    ref, row = "item:deadline-w1", row_of(page, "item:deadline-w1")
+    x0, y, w = at(ref)
+    stub.act_gate.clear()  # the bot is slow to answer
+    touch(x0 + 60, y)
+    for dx in (60, 120, 180):
+        touch(x0 + 60 + dx, y, ms=200)
+    touch(ms=200)
+    wait_for(lambda: acts_of(stub), equals=[(ref, "done", None)])
+    wait_for(lambda: row.evaluate(SWIPED)[:2], equals=[x0 + round(w), "Done"])  # out of sight, its word in its place
+    stub.act_gate.set()
+    expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
+    stub.act_answers["later"] = {"ok": False, "said": "Pick a day: tomorrow, Monday or a date within a year."}
+    ref, row = "reply:response-r1", row_of(page, "reply:response-r1")
+    x0, y, w = at(ref)
+    touch(x0 + w - 60, y)
+    for dx in (60, 120, 180):
+        touch(x0 + w - 60 - dx, y, ms=200)
+    touch(ms=200)
+    expect(page.locator("#toast")).to_have_text("Pick a day: tomorrow, Monday or a date within a year.")
+    wait_for(lambda: row.evaluate(SWIPED), equals=[x0, "", page.evaluate(COLOUR, "--text"), False, False])  # the row again
+    expect(row.locator(".h-title")).to_have_text("Seminar date")
     assert not errors, errors
