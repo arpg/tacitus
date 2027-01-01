@@ -267,7 +267,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     q = opened(page, ref)
     card = q.locator(".card.answer")
     expect(card.locator("legend")).to_have_text("Your answer")
-    picks, field, go = card.locator(".answer-pick"), card.locator(".answer-ctl input"), card.locator(".answer-ctl .btn.primary")
+    picks, field, go = card.locator(".answer-pick"), card.locator(".answer-ctl textarea"), card.locator(".answer-ctl .btn.primary")
     expect(picks).to_have_text(["Yes, I can sign it", "No, ask the lab manager"])
     expect(go).to_be_hidden()  # with quick answers, the one filled button is for typed words
     expect(card.locator(".answer-more .btn")).to_have_text(["Done", "Later", "No reply needed", "Not mine", "Ask"])  # as in Action requests, and Ask
@@ -280,7 +280,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     expect(q.locator(".h-note")).to_contain_text(WRITING)  # Home stays, with the way to the draft's line
     expect(q.locator(".h-note a")).to_have_text("Open the card")
     wait_for(lambda: stub.acts, equals=[act(stub, ref, "answer:1")])
-    field = q.locator(".answer-ctl input")
+    field = q.locator(".answer-ctl textarea")
     field.fill("Yes, from January.")
     field.press("Enter")
     wait_for(lambda: len(stub.acts) == 2)
@@ -438,13 +438,13 @@ def test_a_home_read_and_the_deeper_briefing_arriving_keep_the_open_card_and_the
     wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
     # words typed in a decision stay through a redraw
     q = opened(page, "reply:response-r2")
-    q.locator(".answer-ctl input").fill("Yes, from January.")
+    q.locator(".answer-ctl textarea").fill("Yes, from January.")
     reads = len(stub.home_gets)
     stub.set_home(stub.real_payload())
     wait_for(lambda: len(stub.home_gets) > reads)
     finish(stub, "reply:response-r2")
     expect(q.locator(".h-deeper .text")).to_be_visible()
-    expect(q.locator(".answer-ctl input")).to_have_value("Yes, from January.")
+    expect(q.locator(".answer-ctl textarea")).to_have_value("Yes, from January.")
     expect(q.locator(".answer-ctl .btn.primary")).to_be_enabled()
     assert not errors, errors
 

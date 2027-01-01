@@ -336,6 +336,17 @@ def test_a_web_message_reaches_the_core_as_the_owner_under_the_primary_id():
     assert seen[-1].thread_key == ref.thread_key
 
 
+def test_the_owners_note_is_posted_in_both_and_waits_for_its_own_turn():
+    fe, primary, shadow = _pair()
+    seen = []
+    fe.registry.event("message")(seen.append)
+    row, dispatch = fe.web_message("C_MAIN", "say yes", None)
+    assert primary.posts[-1]["text"] == "*You (web):* say yes" and row["id"] == primary.posts[-1]["id"]
+    assert shadow.rows[("C_MAIN", row["id"])]["author"] == "owner" and not seen
+    dispatch()
+    assert [m.text for m in seen] == ["say yes"]
+
+
 def test_a_web_message_in_the_dm_is_a_dm(tmp_path):
     fe, primary, shadow = _pair()
     seen = []

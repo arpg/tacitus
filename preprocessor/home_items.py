@@ -172,7 +172,7 @@ log = logging.getLogger("chat.web.home.items")
 UNDO_S = 30
 # The longest line the owner writes on Draft with my words or an
 # answer (the cards' own bound, chat.cards.ACTION_TEXT_CHARS).
-TEXT_MAX = 300
+TEXT_MAX = 2000
 # Bounds on the briefing's words.
 FIELD_MAX = 200
 STANDING_MAX = 4
@@ -301,8 +301,16 @@ ACT_IDS = ("done", "not_done", "later", "waiting", "not_needed", "room", "not_no
 ROW_KINDS = ("reply", "question", "item", "proposal", "conversation", "room")
 # The kinds that take a note (one list; a kept item too, in code's words).
 NOTE_KINDS = ("reply", "question", "item", "proposal", "conversation", "letter", "case")
+
+
+def talking(src) -> bool:
+    """An item has one conversation and a box for the owner's words
+    (WebFrontend.item_talk): with one list, and in shadow mode."""
+    return bool(getattr(src, "one_list", False) or getattr(src, "item_talk", False))
+
+
 # The note's bounds: its words, its quick answers (chips) and theirs.
-NOTE_MAX = 600
+NOTE_MAX = 8000
 CHIPS_MAX = 6
 CHIP_MAX = 160
 # A reply's quick answers; a question's are its own picks.
@@ -571,7 +579,7 @@ def found(src, hit: dict) -> Found:
     f.keep = level if hs.is_kept(level) else ""
     if not f.conv:
         f.conv = str((f.row or {}).get("conversation_id") or (f.reply or {}).get("conversation_id") or "")
-    if getattr(src, "one_list", False):
+    if talking(src):
         f.note = hs.note_of(hit, getattr(src, "notes", None))
     return f
 
@@ -1327,11 +1335,28 @@ def later_choice(today: date) -> dict:
 
 
 def noting(f: Found, src) -> bool:
-    """One list: the item takes a note (the note box in place of Draft and
-    Ask): a kind in NOTE_KINDS, never while its reply is being written. A
-    kept item takes one too: what goes with it is code's fixed words
+    """The item takes a note (the note box in place of Draft with my words
+    and Ask, and with one list of Draft): a kind in NOTE_KINDS, or a Send
+    card (its words change that draft), never while its reply is being
+    written. A kept item takes one too: what goes with it is code's fixed words
     (note_info), and its turn reads the mail as the keep level lets it."""
-    return bool(getattr(src, "one_list", False)) and f.item.get("kind") in NOTE_KINDS and not _writing(f)
+    return talking(src) and (f.item.get("kind") in NOTE_KINDS or bool(draft_of(f))) and not _writing(f)
+
+
+def draft_of(f: Found) -> dict:
+    """The draft on the item's live Send card, from the card's own buttons:
+    {"id", "provider", "account", "thread": (channel, thread) of the
+    conversation that wrote it}; {} for any other item."""
+    card = card_of(f) or {}
+    if card.get("kind") != "send" or (f.request or {}).get("kind") != "card":
+        return {}
+    for a in card.get("actions") or []:
+        v = a.get("value") if isinstance(a, dict) else None
+        if isinstance(v, dict) and v.get("draft_id"):
+            return {"id": str(v["draft_id"]), "provider": str(v.get("email_system") or "outlook"),
+                    "account": str(v.get("gmail_email") or ""),
+                    "thread": (str(v.get("ea_channel") or ""), str(v.get("thread_ts") or ""))}
+    return {}
 
 
 def agreed_time(thread: dict, src) -> str:
@@ -1567,7 +1592,7 @@ def _choices(f: Found, src) -> list[dict]:
             ([dict(DONE), later_choice(today)] if acts else [])
     if kind in ("reply", "question") and _writing(f):
         # its reply is being written: its Send card comes next
-        return [] if getattr(src, "one_list", False) else [dict(ASK)]
+        return [] if talking(src) else [dict(ASK)]
     if note:
         # one list: what acts with no model, and a meeting thread's one fixed
         # note (meeting_tap); the note box does the rest
@@ -1577,8 +1602,10 @@ def _choices(f: Found, src) -> list[dict]:
             waits = _ledger().is_waiting(f.row or {})
             return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)]) + taps) if acts else []
         # Done: he answered it himself, where Tacitus did not see
-        return ([dict(DONE), later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])
-                + taps) if acts else []
+        # beside Slack Draft stays: one tap, with no words to type
+        return ([] if getattr(src, "one_list", False) or kind != "reply" else [dict(DRAFT)]) + (
+            ([dict(DONE), later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])
+             + taps) if acts else [])
     if kind == "reply":
         return [dict(DRAFT), dict(SAY)] + ([dict(DONE), later_choice(today), dict(NOT_NEEDED)] if acts else []) \
             + [dict(ASK)]
@@ -1677,7 +1704,9 @@ def shape(f: Found, src, *, fe=None, pending: dict | None = None, keep: Callable
         out["req"] = f.request
         out["deeper"] = {"state": "off"}
         out["choices"] += [c for c in keep_choice(f, keep)[0] if c["id"] == UNSHOW["id"]]
-        if f.note:  # the note that made the draft: what he asked and what came back, above nothing to type
+        if noting(f, src):  # his words change this draft, in the conversation that wrote it
+            out["note"] = {"open": True, "chips": [], "last": _last(f, fe)}
+        elif f.note:
             out["note"] = {"open": False, "chips": [], "last": _last(f, fe)}
         return out
     if pending:
@@ -1727,7 +1756,29 @@ def item_thread(f: Found, fe) -> dict | None:
     if len(parts) == 3 and parts[0] == "#" and parts[1] and parts[2]:
         from urllib.parse import unquote
         return {"channel": unquote(parts[1]), "thread_key": unquote(parts[2])}
-    return None
+    got = _draft_thread(f, fe)
+    return {"channel": got[0], "thread_key": got[1]} if got else None
+
+
+def _draft_thread(f: Found, fe) -> tuple[str, str] | None:
+    """The conversation that wrote the item's draft, for an item with none
+    of its own: where the owner can write in it (never the web chat's own
+    DM, which takes taps only) and it holds no other mail's card."""
+    ch, tk = draft_of(f).get("thread") or ("", "")
+    if not (ch and tk) or fe is None:
+        return None
+    try:
+        row = _store(fe).channel(ch)
+        if not row or row.get("archived") or (row.get("kind") == "dm" and getattr(fe, "one_list", False)):
+            return None
+        rows = _store(fe).thread(ch, tk)
+    except Exception as e:
+        log.debug("home: the conversation of a draft was not read: %s", e)
+        return None
+    convs = {str(a["value"].get("conversation_id") or a["value"]["draft_id"])
+             for m in rows for a in (m.get("card") or {}).get("actions") or []
+             if isinstance(a, dict) and isinstance(a.get("value"), dict) and a["value"].get("draft_id")}
+    return (ch, tk) if rows and len(convs) < 2 else None
 
 
 def note_block(f: Found, src, fe, out: dict) -> dict:
@@ -1802,11 +1853,14 @@ def note_info(f: Found, it: dict) -> dict:
     no briefing, and none of the owner's earlier words on the thread."""
     x, b = f.item, ({} if f.keep else (f.brief if f.brief is not None else it.get("brief")) or {})
     said = _owner_said(f) if not f.keep else {}
+    draft, th = draft_of(f), it.get("thread") or {}
+    where = list(x.get("_thread") or []) or ([th["channel"], th["thread_key"]] if draft and th else [])
     return {"ref": it["ref"], "kind": x.get("kind"), "lid": f.lid, "conv": f.conv,
-            "case": str(x.get("_case") or ""), "key": note_key(f), "thread": list(x.get("_thread") or []),
+            "case": str(x.get("_case") or ""), "key": note_key(f), "thread": where,
             "title": _plain(x.get("title"), 200), "kept": f.keep,
             "brief": {k: b.get(k) or "" for k in ("what", "asked", "due")},
             "reply": x.get("kind") in ("reply", "question") and f.reply is not None,
+            **({"draft": {k: draft[k] for k in ("id", "provider", "account")}} if draft else {}),
             "owner_said": [said] if said else [],
             "opening": ask_text(f, b, tail="")}
 
@@ -2033,6 +2087,12 @@ def later_day(arg: str, today: date) -> date | None:
     return d
 
 
+def own_words(text: Any) -> str:
+    """The owner's note as he wrote it: his paragraphs stay."""
+    lines = (" ".join(x.split()) for x in str(text or "").splitlines())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[:NOTE_MAX].rstrip()
+
+
 def one_line(text: Any, limit: int = TEXT_MAX) -> str:
     return " ".join(str(text or "").split())[:limit].strip()
 
@@ -2077,7 +2137,7 @@ def place(fe, lid: str = "", conv: str = "") -> str:
         else:
             import ea_channels
         for cid in ea_channels.for_project(pid):
-            ch = fe.store.channel(cid)
+            ch = _store(fe).channel(cid)
             if ch and not ch.get("archived"):
                 return cid
     except Exception as e:
@@ -2130,6 +2190,11 @@ def thread_key(f: Found) -> str:
     return f.conv or (f"row:{f.lid}" if f.lid else "")
 
 
+def _store(fe):
+    """The web chat's store: beside Slack, the shadow's."""
+    return (getattr(fe, "shadow", None) or fe).store
+
+
 def conversation(fe, key: str) -> tuple[str, str] | None:
     """(channel, thread) of the item's conversation, where one is kept and
     its channel is there and not archived; else None."""
@@ -2139,7 +2204,7 @@ def conversation(fe, key: str) -> tuple[str, str] | None:
         got = _threads().find(key)
         if not got:
             return None
-        ch = fe.store.channel(got["channel"])
+        ch = _store(fe).channel(got["channel"])
         return (got["channel"], got["thread"]) if ch and not ch.get("archived") else None
     except Exception as e:
         log.debug("home: no conversation kept for an item: %s", e)
@@ -2446,7 +2511,7 @@ class Acts:
         starts one turn there (Hooks.note); the item shows that turn's
         answer. An empty note, or one while the last is still worked on,
         starts nothing."""
-        words = one_line(arg, NOTE_MAX)
+        words = own_words(arg)
         if not words:
             return {"ok": False, "said": NOTE_EMPTY}
         if ((it.get("note") or {}).get("last") or {}).get("state") == "working":

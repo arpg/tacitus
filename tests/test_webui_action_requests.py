@@ -137,7 +137,7 @@ def test_a_decision_asks_its_question_and_drafts_the_reply_from_one_answer(app, 
     expect(card.locator(".answer-q")).to_have_text("Will you review the workshop paper by December 1?")
     expect(card.locator(".answer-from")).to_have_text("From Pat · waiting 2 days")
     expect(card.locator("legend")).to_have_text("Your answer")
-    picks, field = card.locator(".answer-pick"), card.locator(".answer-ctl input")
+    picks, field = card.locator(".answer-pick"), card.locator(".answer-ctl textarea")
     expect(picks).to_have_text(["Yes, I will review it", "No, I cannot make the deadline"])
     go = card.locator(".answer-ctl .btn.primary")
     expect(go).to_be_hidden()  # with quick answers, the one filled button is for typed words
@@ -233,7 +233,7 @@ def test_a_redraw_keeps_the_open_decision_its_answer_and_the_words_typed(app):
     page.wait_for_selector("html[data-placed]", state="attached")
     m = _decision(stub)
     card = open_on_home(page, stub, m).locator(".card.answer")
-    field = card.locator(".answer-ctl input")
+    field = card.locator(".answer-ctl textarea")
     field.focus()
     page.keyboard.type("Yes, if")
     other = _request(stub, "Send the agenda?")  # a card comes: the requests are read again
@@ -342,7 +342,7 @@ def test_a_draft_that_did_not_start_offers_try_again_with_the_answer_kept(app):
     m = _decision(stub, picks=False, failed=True, answer="Yes, if the deadline can move.")
     card = open_on_home(page, stub, m).locator(".card.answer")
     expect(card.locator(".answer-failed")).to_have_text("The draft did not start. Your answer is kept: tap Try again.")
-    expect(card.locator(".answer-ctl input")).to_have_value("Yes, if the deadline can move.")
+    expect(card.locator(".answer-ctl textarea")).to_have_value("Yes, if the deadline can move.")
     go = card.locator(".answer-ctl .btn.primary")
     expect(go).to_have_text("Try again")
     expect(go).to_be_enabled()

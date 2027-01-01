@@ -861,7 +861,7 @@ async function passkeySign(ask) {
 Object.assign(S, { cardSaid: new Map() });
 const saidOf = (m) => { const x = S.cardSaid.get(m.id); return x && x.at === m.updated_at ? x : {}; };
 async function act(msg, body, box) {
-  const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input')];
+  const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input, .card-actions textarea')];
   const note = box.querySelector('.card-note');
   const say = (text, ask = null) => { note.textContent = text; box.proofAsk = ask; S.cardSaid.set(msg.id, { at: msg.updated_at, text, ask }); };
   let at; // when the press went: the stream's word of it can come before the reply does
@@ -1145,11 +1145,11 @@ function renderCard(msg) {
   // a day opens the day control under the buttons instead (dayAction).
   const acts = (c.actions || []).filter(named), ask = acts.find((a) => a.ask && !isDay(a)), days = [];
   const words = ask && oneLine(ask.ask, 60).replace(/^./, (ch) => ch.toUpperCase());
-  const line = ask && h('input', { class: 'card-ask', maxlength: 300, autocomplete: 'off', enterkeyhint: 'send',
+  const line = ask && h('textarea', { class: 'card-ask', rows: 1, maxlength: ASK_CHARS, autocomplete: 'off', enterkeyhint: 'send',
     'aria-label': words, placeholder: `${words} (optional)` });
   const press = (a, text = a.ask && line ? line.value.trim() : null) => act(msg, { action_id: a.id, value: a.value ?? '',
     ...(text != null ? { text } : {}) }, box);
-  if (line) row.append(line), line.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) press(ask); });
+  if (line) row.append(line), line.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); press(ask); } });
   const prim = primaryId(c, !c.no_default);
   const canc = cancelId(c);
   for (const a of acts) {
@@ -1166,7 +1166,7 @@ function renderCard(msg) {
   // A phone the bot does not let confirm cards (paired on the relay's own
   // origin) sees the buttons but cannot press them.
   const locked = Boolean(row.firstChild && S.me && S.me.card_actions === false);
-  if (locked) row.querySelectorAll('button, select, input').forEach((c) => { c.disabled = true; });
+  if (locked) row.querySelectorAll('button, select, input, textarea').forEach((c) => { c.disabled = true; });
   // The passkeys are known for another address: a line under the buttons, and Send stays (awayPart).
   if (!locked && keysAway() && acts.some((a) => PROOF_ACTS.has(a.id))) box.append(awayPart(msg, keysAway(), Boolean(saidOf(msg).away)));
   box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null));
@@ -1635,6 +1635,7 @@ function talkFind(on) {
 // link to a card (the bot's pointer, a notification) opens its item; one Home does not list, or the item already open,
 // opens the card's thread where it is.
 Object.assign(S, { reqs: null, reqMore: new Set() });
+const ASK_CHARS = 2000; // cards.ACTION_TEXT_CHARS
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 const reqOf = (href) => { const [, ch, , id] = /^#\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(href || '') || [];
   return ch && S.reqs ? [...S.reqs.waiting, ...S.reqs.done].find((r) => r.id === decodeURIComponent(id) && r.channel === decodeURIComponent(ch)) : null; };
@@ -1662,7 +1663,8 @@ function reqNews(m) {
   x.req = { ...x.req, ...m, waiting: liveCard(m), working: busy };
   const kept = reqOf(`${hashFor(m.channel, x.req.thread_key)}/${enc(m.id)}`); // the list's copy too, its lines kept
   if (kept) Object.assign(kept, m, { waiting: x.req.waiting, working: busy });
-  if (liveCard(m)) loadItem(ref); else if (!pressed) hold(ref, !busy, m);
+  if (liveCard(m) || !pressed) loadItem(ref).then(() => { // answered elsewhere; a new card in its place (a draft revised) stays open
+    if (!liveCard(m) && (S.homeCards.get(ref).req || {}).id === m.id) hold(ref, !busy, m); });
   drawItem(ref);
 }
 // An item whose card was pressed here shows Working on its row while Tacitus works on the press (Home lists no such
@@ -1724,7 +1726,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
     return b;
   });
   let chosen = picks.find((a) => words(a) === q.answer) || null; // a press that failed keeps its answer for Try again
-  const field = ask ? h('input', { class: 'card-ask', maxlength: 300, autocomplete: 'off', enterkeyhint: 'send',
+  const field = ask ? h('textarea', { class: 'card-ask', rows: 1, maxlength: ASK_CHARS, autocomplete: 'off', enterkeyhint: 'send',
     'aria-label': 'Your answer', placeholder: picks.length ? 'Or type your answer' : 'Type your answer' }) : null;
   if (field && !chosen && q.answer) field.value = q.answer;
   const go = h('button', { type: 'button', class: 'btn primary', 'data-action': 'answer' }, q.failed ? 'Try again' : q.go || 'Draft');
@@ -1740,7 +1742,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
   go.addEventListener('click', press);
   if (field) {
     field.addEventListener('input', () => { if (field.value.trim()) chosen = null; sync(); });
-    field.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); press(); } });
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); press(); } });
     field.addEventListener('focus', () => setTimeout(() => field.scrollIntoView({ block: 'center' }), 250)); // above the keyboard
   }
   const since = Date.parse(q.since || '');
@@ -1752,7 +1754,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
       chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, field, go),
     more.length ? h('div', { class: 'card-actions answer-more' }, more) : null, ...days,
     h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null)].filter(Boolean));
-  if (locked) box.querySelectorAll('button, input').forEach((x) => { x.disabled = true; });
+  if (locked) box.querySelectorAll('button, input, textarea').forEach((x) => { x.disabled = true; });
   sync();
   return box;
 }
@@ -2313,7 +2315,7 @@ function drawItemView() {
 // both), its quick answers above it; an item that takes no words says what to do instead.
 function itemBox(it, x) {
   const n = (x && x.note) || null, open = Boolean(n && n.open) && !S.itemLeft, busy = ((n || {}).last || {}).state === 'working';
-  const words = `Tell ${B.assistant} what to do with this`, ta = $('item-text');
+  const words = `Tell ${B.assistant} ${x && x.req ? 'what to change in this draft' : 'what to do with this'}`, ta = $('item-text');
   ta.hidden = !open; $('item-send').hidden = !open;
   if (ta.placeholder !== words) Object.assign(ta, { placeholder: words }), ta.setAttribute('aria-label', words);
   S.itemSendable = open && !busy && !cardsOff();
@@ -2329,7 +2331,7 @@ function itemBox(it, x) {
   }
   $('item-chips').hidden = !chips.length;
 }
-const growItem = () => { const ta = $('item-text'); ta.style.height = ''; if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`; sendable(); };
+const growItem = () => { const ta = $('item-text'); ta.style.height = ''; if (ta.value) ta.style.height = `${Math.min(ta.scrollHeight, Math.max(160, innerHeight * .4))}px`; sendable(); };
 const sendable = () => { $('item-send').disabled = !S.itemSendable || !$('item-text').value.trim(); }; // words, and no turn at work
 async function itemSend() {
   const ref = S.item, ta = $('item-text'), words = ta.value.trim(), it = listed(ref) || S.itemSeen.get(ref);
@@ -2464,12 +2466,12 @@ function inputRow(it, m) {
         itemNodes(ref).map((n) => n.querySelector('.day-pick input')).find(Boolean)?.focus())))));
   }
   if (m.mode === 'date') return dayPick(`${ref}/${m.id}`, { ...m, min: m.min || new Date(Date.now() + 864e5).toLocaleDateString('en-CA') }, go);
-  const f = h('input', { class: 'card-ask', maxlength: 300, autocomplete: 'off', 'data-key': `${ref}/in`, 'aria-label': m.label,
+  const f = h('textarea', { class: 'card-ask', rows: 1, maxlength: ASK_CHARS, autocomplete: 'off', 'data-key': `${ref}/in`, 'aria-label': m.label,
     placeholder: 'What should it say?', enterkeyhint: 'done' });
   f.value = m.text;
   const ok = () => f.value.trim() && go(f.value.trim());
   f.addEventListener('input', () => { m.text = f.value; });
-  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } });
+  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ok(); } });
   return h('div', { class: 'card-actions' }, f, h('button', { type: 'button', class: 'btn primary', onclick: ok }, 'Draft'));
 }
 // The deeper briefing: its text (folded past a few lines, with Show more), its next steps as buttons (the last one
@@ -2507,7 +2509,7 @@ function choose(it, c, arg) {
     if (again) return Promise.resolve();
     popOpen({ from: own, homeIn: true, inside: (t) => Boolean(t.closest(`:is(.h-block[data-ref="${CSS.escape(ref)}"], #item) :is(.h-in, .h-deeper [role="group"], .day-pick)`)),
       close: () => { if (S.homeIn && S.homeIn.ref === ref) { S.homeIn = null; drawItem(ref); } } });
-    const f = li.querySelector('.h-in input, .h-in button, .h-deeper input, .h-deeper [role="group"][aria-label="Later"] button') || own;
+    const f = li.querySelector('.h-in input, .h-in textarea, .h-in button, .h-deeper input, .h-deeper textarea, .h-deeper [role="group"][aria-label="Later"] button') || own;
     if (f) f.focus(); // within the tap, so a phone's keyboard comes up
     return Promise.resolve();
   }

@@ -2368,7 +2368,7 @@ picker) is a neutral `ConfirmationCard`
 (`chat/cards.py`): title, fields, body, actions, an optional select,
 footer. Each `CardAction` has an id, a label, a value, a style and a
 short `word`. An action with `ask` (a few words that name what to write)
-takes one line of the owner's words with the press, 300 characters at
+takes one line of the owner's words with the press, 2,000 characters at
 most, in `ActionEvent.text`: a field above the buttons in the web app,
 nothing on Slack. A frontend drops the line for an action that does not
 ask. The frontend renders the card: Block Kit buttons on Slack, a card

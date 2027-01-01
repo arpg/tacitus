@@ -498,7 +498,7 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/channels/{ch}/files` | multipart `file` (one part, or up to 10 parts in order), optional `text`, `thread_key`, `nonce` → the stored `file` message of the first file, which carries the text; each other file is a `file` message of its own after it in the same thread (the stream brings them); dispatches one `InboundMessage` with `files=[FileRef, ...]`, every file in order. A `nonce` the browser sent before answers the same row and dispatches nothing, as for a message; 400 for more than 10 files |
 | POST | `/api/intake` | a file dropped with no conversation chosen (Filing a dropped file): multipart `file` (1 to 10 parts), optional `text`, `nonce`, no `thread_key` (400) → as `/api/channels/{main}/files` with no thread: the stored `file` message of the first file, a new conversation in the EA channel; the dispatched message carries `raw["intake"]`, and the bot answers in that conversation with one receipt per file. 503 with no EA channel |
 | GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute's text for Copy for Claude, The commute) only to a request that may act on a card, 403 to a device below "all" |
-| POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
+| POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 2,000 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `ping` event (no `id:`) at the start and every 20 s, by which the app knows its stream lives and opens a silent one again |
 | POST | `/api/pair` | `{"token"}` or `{"code"}` → sets the cookie (the token, or a paired browser's own); 401 for a wrong one, 429 when another attempt holds the lock for ten seconds, 409 when pairing is off |
 | POST | `/api/pair/code` | `{}` → `{"link", "qr", "expires"}`: a one-time pairing link; 429 past six in ten minutes. The owner's own web chat only, and never a browser paired with a code (403) |
@@ -1837,7 +1837,10 @@ screen reader hears the one sentence.
 
 Home is the one place to act (`WebFrontend.one_list`, the web block's
 `home.one_list`, on by default while Home runs; never in shadow mode, and
-never on Slack, which keeps its DM cards). Every card whose press needs no
+never on Slack, which keeps its DM cards). An item's conversation and its
+box (`item_talk`) do not depend on it: in shadow mode an item has both, a
+reply it starts is written there (`ShadowFrontend.web_message` posts the
+owner's words in both chats), and Draft stays as a button. Every card whose press needs no
 confirmation token is a Home item with that card's answers, and a press
 there runs the code the card's button ran, through Home's hooks into the
 bot (`home_items.Hooks`):
@@ -2026,7 +2029,12 @@ nothing showed on the right and the item did not leave the list.
   his words go to the item's one conversation and one turn reads them,
   answers, drafts or both, and the chat pane shows the turn as it comes
   (the stream's messages in that thread) and Working until it ends. An item
-  that takes no words (a request, a room) says what to do instead. An item
+  that takes no words (a request other than a Send card, a room) says what
+  to do instead. On a Send card the box stays ("Tell Tacitus what to change
+  in this draft"): the turn revises that same draft, in the item's
+  conversation, else in the one that wrote the draft (when no other mail's
+  draft is there), and the new card takes the old one's place. A note holds
+  8,000 characters and keeps its paragraphs. An item
   with no conversation yet gets one on the first thing typed or tapped
   that asks the model, in its project's room or the main conversation,
   never in the card channel: opening an item to read it starts nothing, so

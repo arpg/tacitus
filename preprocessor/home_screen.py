@@ -284,6 +284,9 @@ class Sources:
     # takes that row's item's place (and its ref), and a conversation that
     # needs the owner (what Needs you listed) is an item too.
     one_list: bool = False
+    # An item has one conversation and a box for the owner's words, one list
+    # or not (WebFrontend.item_talk).
+    item_talk: bool = False
     # The web block's `home.commute` is "on": an opened item offers "For my
     # commute" (home_items.choices).
     commute_on: bool = False
@@ -905,10 +908,11 @@ def _left_all(src: Sources) -> list[dict]:
         out = _stand_in(out, it)
     out = _cases_left(out, src)
     if src.one_list:
-        _writing(out, src)
         _conversations(out, src, set(held) | parted, held_convs)
-        _noted(out, src)
         _after(out, src)
+    if src.one_list or src.item_talk:
+        _writing(out, src)
+        _noted(out, src)
     _rooms_left(out, src)
     _filed(out)
     rank = {"overdue": 0, "soon": 1, "calm": 2}
@@ -1786,15 +1790,16 @@ class Home:
         src = Sources(now=now, zone=zone, device_zone=device_zone if _valid_zone(device_zone) else "",
                       dm=fe.dm_channel(fe.owner_id),
                       one_list=bool(getattr(fe, "one_list", False)),
+                      item_talk=bool(getattr(fe, "item_talk", False)),
                       commute_on=self.commute_mode() == "on",
                       briefing_place=self.settings.get("briefing", DEFAULT_BRIEFING))
         src.briefing = self._briefing.read()
-        if src.one_list and self.hooks.turns is not None:
+        if (src.one_list or src.item_talk) and self.hooks.turns is not None:
             try:
                 src.turns = dict(self.hooks.turns() or {})
             except Exception as e:
                 log.warning("home: the reply turns could not be read: %s", e)
-        if src.one_list and self.hooks.notes is not None:
+        if (src.one_list or src.item_talk) and self.hooks.notes is not None:
             try:
                 src.notes = [n for n in self.hooks.notes() or [] if isinstance(n, dict)]
             except Exception as e:
@@ -2018,10 +2023,11 @@ class Home:
         return p
 
     def moved(self) -> bool:
-        """The ledger was written since the last call: Home's tick runs now,
-        not at its minute. Its file's stamp and its write-ahead log's; an
-        empty log is a reader's, not a write."""
-        led, stamp = _ledger(), []
+        """The ledger was written, or a card came or changed, since the last
+        call: Home's tick runs now, not at its minute. The ledger file's
+        stamp and its write-ahead log's (an empty log is a reader's, not a
+        write) and the store's last card."""
+        led, stamp = _ledger(), [getattr(self.fe.store, "card_seq", 0)]
         for end in ("", "-wal"):
             try:
                 st = os.stat(f"{led.DB_PATH}{end}")

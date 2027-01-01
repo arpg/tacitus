@@ -1175,7 +1175,7 @@ def _dispatch_reply_draft(row: dict, channel: str, thread_ts: str, user_id: str,
                 channel=channel, thread_ts=thread_ts or None,
                 text=f":hourglass_flowing_sand: One question first: {desc}." if asks
                 else f":hourglass_flowing_sand: Drafting the reply: {desc}. Its Send card "
-                     f"comes to {_CARDS_HERE}.")
+                     f"comes to {_cards_come(channel)}.")
         ts = posted.id
     except Exception as e:
         log.warning(f"reply-draft status post failed: {e}")
@@ -1248,6 +1248,14 @@ REPLY_ENDED_WORDS = {"stopped": "The reply was stopped before it was written.",
                      "error": "Something went wrong while drafting the reply.",
                      "lost": f"{_brand.assistant()} restarted while drafting the reply.",
                      "done": f"{_brand.assistant()} did not say what happened."}
+
+
+def _cards_come(channel: str = "") -> str:
+    """Where a reply's Send card comes, for the line that says so: beside
+    Slack a reply is written in its item's conversation, not in the DM."""
+    if not getattr(FRONTEND, "item_talk", False) or _one_list() or (channel and FRONTEND.is_dm(channel)):
+        return _CARDS_HERE
+    return "its conversation" if getattr(FRONTEND, "cards_in_thread", False) else "your DM"
 
 
 def _reply_taps_only() -> bool:
@@ -1639,7 +1647,7 @@ def _reply_watch_tick(now: float | None = None) -> None:
                         turns[progress].update(still=True, shown_at=now)
                         _save_reply_turns(turns)
                 _reply_status(t["channel"], t["card"], _reply_writing_line(t.get("said") or "", True))
-    if now - _REPLY_TICKS["gone"] >= REPLY_GONE_CHECK_S:
+    if _reply_taps_only() and now - _REPLY_TICKS["gone"] >= REPLY_GONE_CHECK_S:
         _REPLY_TICKS["gone"] = now
         live = []
         for c in (_load_reply_cards().get("cards") or {}).values():
@@ -1857,7 +1865,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
     if (progress and _reply_running(progress)) or not _reply_claim(rid):
         return {"ok": False, "said": "This reply is being written already."}
     got: list = []
-    if _one_list():
+    if _one_list() or getattr(FRONTEND, "item_talk", False):
         # One list: the turn runs in the item's one conversation (Ask on the
         # item opens it; Edit on its Send card asks there), and its record
         # has no card: Home's item says it is being written, then becomes
@@ -1880,7 +1888,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
             return {"ok": False, "said": "The draft did not start. Try again in a minute."}
         _HOME_TURNS[rid] = got[0]
         return {"ok": True, "home": True,
-                "said": f"Drafting the reply. Its Send card comes to {_CARDS_HERE}."}
+                "said": f"Drafting the reply. Its Send card comes to {_cards_come()}."}
     try:
         ok = _dispatch_reply_draft(row, dm, "", OWNER_USER_ID, answer, words,
                                    started=got.append)
@@ -1997,7 +2005,7 @@ _HOME_NOTES_LOCK = threading.Lock()
 # The answer each note's turn posted, by the note's message id, until the
 # turn's end records it (_note_turn_ended).
 _HOME_NOTE_SAID: dict = {}
-HOME_NOTE_CHARS = 600
+HOME_NOTE_CHARS = 8000  # home_items.NOTE_MAX
 HOME_NOTE_SAID_CHARS = 1500
 # A note's turn shows on its item this long after it ended; its record is
 # kept a week.
@@ -2081,11 +2089,12 @@ def _home_rooms_not_now() -> set:
 def _home_tell(ref: str) -> None:
     """Home changed for the item `ref`: every open app reads Home again, and
     one that shows the item open reads it again."""
-    home = getattr(FRONTEND, "home", None)
+    web = getattr(FRONTEND, "shadow", None) or FRONTEND  # beside Slack, Home is the shadow's
+    home = getattr(web, "home", None)
     try:
         if home is not None and hasattr(home, "changed"):
             home.changed()
-        emit = getattr(getattr(FRONTEND, "store", None), "home_item_emit", None)
+        emit = getattr(getattr(web, "store", None), "home_item_emit", None)
         if callable(emit) and ref:
             emit(ref)
     except Exception as e:
@@ -2165,14 +2174,25 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
     if tap:
         lines.append(_home_tap_direction(item, tap))
         return "\n".join(x for x in lines if x is not None)
-    lines.append(f'The owner\'s note (his words, for this item alone): "{one(words, HOME_NOTE_CHARS)}"')
+    lines.append(f'The owner\'s note (his words, for this item alone): "{words[:HOME_NOTE_CHARS]}"')
     how = ("The note asks a question, gives a direction, or both: decide which from his words. "
            "A question: answer it from the row, the thread and the records; write no draft for a "
            "question alone. A direction: do it. ")
-    if lid and item.get("reply"):
+    draft = item.get("draft") if isinstance(item.get("draft"), dict) else {}
+    if draft.get("id"):
+        which = f"--provider {draft.get('provider') or 'outlook'} --draft-id {draft['id']}"
+        if draft.get("account"):
+            which += f" --account {draft['account']}"
+        how += ("The reply is written already: its draft waits on a Send card. When he says what the email must "
+                "say or change, revise that same draft, never a second one: read it "
+                f"(`python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py get-draft {which}`), write the "
+                f"whole new body in his voice, and save it with `update-draft {which}"
+                + (f" --ledger-id {lid}" if lid else "") + "`. The Send card with the new text comes by "
+                "itself, and nothing goes out until he taps Send. Then say in one line what changed. ")
+    elif lid and item.get("reply"):
         how += ("For this reply, write the reply that follows his direction, in his voice, and create "
                 f"it as a draft on the thread now, with `--ledger-id {lid}`; its Send card goes to "
-                f"{_chat.prompt_strings_for_config()['card_place']}, and nothing goes out until he taps Send. Then say in one line what "
+                f"{item.get('card_place') or _chat.prompt_strings_for_config()['card_place']}, and nothing goes out until he taps Send. Then say in one line what "
                 f"the draft says, and record it: `{ledger_py} note-reply --id {lid} --outcome drafted "
                 "--draft-id <the draft id>`. ")
     how += ("Both: answer first, then do it. When you do not do what the note asks, say why in one line. "
@@ -2243,18 +2263,24 @@ def _home_note(item: dict, words: str, tap: str = "") -> dict:
     meeting thread's fixed note (_home_tap): `words` are the tap's, marked
     so (WebFrontend.web_message's `tap`) and never kept as his typed words,
     and the record keeps which tap it was."""
-    words = _chat.card_text.one_line(str(words or ""), HOME_NOTE_CHARS)
+    words = str(words or "").strip()[:HOME_NOTE_CHARS]
     key, ref = str(item.get("key") or ""), str(item.get("ref") or "")
     lid, conv = str(item.get("lid") or ""), str(item.get("conv") or "")
-    if not _one_list() or not key:
+    if not (_one_list() or getattr(FRONTEND, "item_talk", False)) or not key:
         return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
+    draft_id = str((item.get("draft") or {}).get("id") or "")
+    if draft_id and not lid:  # a Send card names its mail alone: the row its draft delivers
+        lid = next(iter(_draft_events.ledger_ids_of(draft_id)), "")
+        item = {**item, "lid": lid}
+    if not _one_list() and getattr(FRONTEND, "cards_in_thread", False):
+        item = {**item, "card_place": "this conversation"}
     if not words:
         return {"ok": False, "said": "Write your note first."}
     with _HOME_NOTES_LOCK:
         busy = any(n.get("key") == key and not n.get("ended") for n in _load_home_notes().values())
     if busy or (lid and _reply_turn_of(lid)[0]):
         return {"ok": False, "said": f"{_brand.assistant()} is still working on this one. Wait for its answer."}
-    if item.get("kind") == "conversation":
+    if item.get("kind") == "conversation" or (draft_id and item.get("thread")):
         channel, thread = (list(item.get("thread") or []) + ["", ""])[:2]
     else:
         # a kept item's conversation never opens in a room

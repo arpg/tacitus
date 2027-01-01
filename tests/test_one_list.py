@@ -1078,3 +1078,69 @@ def test_the_bot_runs_a_kept_items_note_on_code_words_alone_and_never_in_a_room(
     assert '"Can I say yes?"' in prompt
     plain_item = ns["_home_note_prompt"](dict(ITEM), "Yes.")
     assert "Ledger item response-ana: made up" in plain_item and "keep level" not in plain_item
+
+
+# ── beside Slack (shadow mode): one list off, the item still talks ──
+
+LONG_NOTE = "Say yes to the call.\n\n" + "She led two projects in my lab. " * 40
+
+
+def _send_request(thread=("C1", "t1"), draft="d-1"):
+    value = {"draft_id": draft, "conversation_id": "conv-r1", "email_system": "outlook", "gmail_email": "",
+             "ea_channel": thread[0], "thread_ts": thread[1]}
+    return {"id": "s1", "channel": "dm", "thread_key": "s1", "kind": "card", "waiting": True, "action": "Send",
+            "what": "Re: Seminar date", "posted_at": F.at(13, 0),
+            "card": {"kind": "send", "actions": [{"id": "approve_send", "label": "Send", "value": value}]}}
+
+
+class _Threads(_FE):
+    """The web store beside Slack, with the messages of one thread."""
+    def __init__(self, rows):
+        super().__init__(one=False)
+        self.item_talk, self.rows = True, rows
+
+    def thread(self, channel, key, limit=1000):
+        return self.rows if (channel, key) == ("C1", "t1") else []
+
+
+def test_beside_slack_an_item_takes_words_and_keeps_its_draft_button(threads):
+    src = one_list(one_list=False, item_talk=True)
+    it = I.item(src, "reply:response-r1", fe=_Threads([]))
+    assert it["note"]["open"] and it["choices"][0]["id"] == "draft"
+    assert not {"say", "start"} & set(ids(it))  # the box does both
+    home, seen, _clock, _fe = _home(src, fe=_Threads([]))
+    home.act("reply:response-r1", "note", LONG_NOTE)
+    assert seen["notes"][0][1] == I.own_words(LONG_NOTE) and "\n\n" in seen["notes"][0][1]
+    assert len(seen["notes"][0][1]) > 1200
+
+
+def test_a_draft_that_waits_takes_words_in_the_conversation_that_wrote_it(threads):
+    card = {"card": _send_request()["card"]}
+    src = one_list(one_list=False, item_talk=True, requests={"waiting": [_send_request()], "done": []})
+    it = I.item(src, "reply:response-r1", fe=_Threads([{"card": None}, card]))
+    assert it["req"]["id"] == "s1" and it["note"]["open"]
+    assert it["thread"] == {"channel": "C1", "thread_key": "t1"}
+    f = I.find(src, "reply:response-r1")
+    info = I.note_info(f, it)
+    assert info["draft"] == {"id": "d-1", "provider": "outlook", "account": ""} and info["thread"] == ["C1", "t1"]
+    other = json.loads(json.dumps(card))
+    other["card"]["actions"][0]["value"]["conversation_id"] = "conv-other"
+    assert "thread" not in I.item(src, "reply:response-r1", fe=_Threads([card, other]))  # many mails' drafts there
+
+
+def test_the_bot_changes_the_same_draft_from_words_on_its_card():
+    ns, calls, _notes, kept, fe = _note_ns()
+    fe.one_list, fe.item_talk, fe.cards_in_thread = False, True, True
+    fe.shadow = types.SimpleNamespace(home=fe.home, store=fe.store)
+    del fe.home, fe.store  # beside Slack, Home is the shadow's
+    ns["_draft_events"] = types.SimpleNamespace(ledger_ids_of=lambda d: ["response-ana"])
+    item = dict(ITEM, kind="request", lid="", thread=["C1", "t1"], reply=False,
+                draft={"id": "d-1", "provider": "outlook", "account": ""})
+    assert ns["_home_note"](item, LONG_NOTE)["ok"]
+    assert calls["posts"] == [] and calls["owner"] == [("C1", LONG_NOTE.strip(), "t1")]
+    prompt = calls["turns"][0][3]
+    assert LONG_NOTE.strip() in prompt  # every word, his paragraphs kept
+    assert "update-draft --provider outlook --draft-id d-1 --ledger-id response-ana" in prompt
+    assert "never a second one" in prompt and "create it as a draft" not in prompt
+    assert calls["told"] == ["home", "reply:response-ana"]
+    assert kept["conv-ana"] == ("C1", "t1")

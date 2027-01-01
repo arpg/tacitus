@@ -228,7 +228,7 @@ def resident_router_loop():
             except Exception as e:
                 log.warning(f"case cards failed: {e}")
             try:
-                if _reply_taps_only():
+                if _reply_taps_only() or getattr(FRONTEND, "item_talk", False):
                     _reply_watch_tick()
             except Exception as e:
                 log.warning(f"Replies turns check failed: {e}")

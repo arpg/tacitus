@@ -265,9 +265,9 @@ def test_parse_code_text(text, want):
     assert parse_code_text(text) == want
 
 
-def test_the_owners_line_is_one_line_of_300_characters():
+def test_the_owners_line_is_one_line_of_2000_characters():
     assert action_text("  say yes\n\tand thanks  ") == "say yes and thanks"
-    assert action_text("word " * 100) == ("word " * 60).rstrip()
+    assert action_text("word " * 500) == ("word " * 400).rstrip()
     assert action_text(None) == "" and action_text(7) == "7"
 
 

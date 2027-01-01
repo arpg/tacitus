@@ -218,6 +218,10 @@ class ChatFrontend(ABC):
     # True where Home is the one place to act (the web chat's one list): a
     # card whose press needs no token is a Home item, never a card in the DM.
     one_list: bool = False
+    # True where an item on Home has one conversation, with a box that takes
+    # the owner's words (the web chat's item page), one list or not: beside
+    # Slack too, where the cards stay in Slack.
+    item_talk: bool = False
     # True where a card a conversation asked for is posted in that
     # conversation, under the reply (the web chat's Where you answer: in the
     # conversation); elsewhere the card goes to the owner's DM.
