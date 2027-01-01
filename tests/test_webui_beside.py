@@ -126,8 +126,10 @@ def test_the_line_above_the_box_pulls_today_up(app, width):
     assert not errors, errors
 
 
-# Today's tray for page.evaluate: its top edge, and each time it came to rest after it slid (the seconds it took).
+# Today's tray for page.evaluate: its top edge, how dark the dim above it is (of 100), and each time it came to rest
+# after it slid (the seconds it took).
 TRAY_TOP = "Math.round($('today-tray').getBoundingClientRect().top)"
+DIM = "Math.round(100 * getComputedStyle($('today-tray'), '::backdrop').opacity)"
 SLID = """() => { window.__slid = []; $('today-tray').addEventListener('transitionend', (e) => {
   if (e.target === $('today-tray') && e.propertyName === 'transform') __slid.push(e.elapsedTime); }); }"""
 
@@ -138,9 +140,9 @@ def tray_at(page, top):
 
 def test_the_tray_comes_up_under_the_finger_that_pulls_the_line(app):
     """While a finger pulls the line up, the tray's top edge is under the
-    finger. Let go, it opens once a quarter of it shows, or with a flick
-    up, and falls back otherwise; a finger that rested before it let go
-    did not flick."""
+    finger and the dim deepens with it. Let go, it opens once a quarter of
+    it shows, or with a flick up, and falls back otherwise; a finger that
+    rested before it let go did not flick."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382)
     tray, peek, touch = page.locator("#today-tray"), page.locator("#today-peek"), finger(page)
@@ -153,6 +155,7 @@ def test_the_tray_comes_up_under_the_finger_that_pulls_the_line(app):
         for up in ups:
             touch(191, y - up, ms=ms)
             tray_at(page, y - up)
+            wait_for(lambda: page.evaluate(DIM), equals=round(100 * (1 - (y - up - rest) / 640)))
         expect(page.locator("#messages")).to_be_visible()  # chat is still there above it
         touch(ms=rests)
 
@@ -161,6 +164,7 @@ def test_the_tray_comes_up_under_the_finger_that_pulls_the_line(app):
     expect(peek).to_have_attribute("aria-expanded", "false")
     pull((40, 80, 120), 200)  # slow, past a quarter: it opens
     tray_at(page, rest)
+    wait_for(lambda: page.evaluate(DIM), equals=100)
     expect(page.locator("#today-tray[open]")).to_be_visible()
     expect(peek).to_have_attribute("aria-expanded", "true")
     page.locator("#today-close").click()
@@ -221,7 +225,8 @@ def test_a_drag_down_takes_the_tray_down_under_the_finger(app):
 def test_the_tray_slides_in_and_out(app):
     """A tap on the line, the Close control, a tap on the dim part, Escape
     and a row that opens each move the tray in or out in 0.3 s with the
-    app's own easing, and the tap that opens it does not close it."""
+    app's own easing, and the tap that opens it does not close it. On its
+    way out it takes no tap, and it keeps its list under a row's thread."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382)
     tray, touch = page.locator("#today-tray"), finger(page)
@@ -238,11 +243,14 @@ def test_the_tray_slides_in_and_out(app):
         wait_for(lambda: page.evaluate("__slid"), equals=[.3] * (2 * n + 1), msg=f"in, before {way}")
         expect(page.locator("#today-tray[open]")).to_be_visible()
         tray_at(page, 800 - 640)
+        expect(tray).to_have_css("pointer-events", "auto")
         out()
+        expect(page.locator("#today-tray:not([open])")).to_have_css("pointer-events", "none")
         expect(tray).to_be_hidden()
         wait_for(lambda: page.evaluate("__slid"), equals=[.3] * (2 * n + 2), msg=f"out: {way}")
         if way == "a row that opens":
             expect(page.locator("#item")).to_be_visible()
+            expect(page.locator("#today-tray #threads")).not_to_have_css("display", "none")  # no empty tray slid out
     expect(tray).to_have_css("transition-timing-function", re.compile(r"^cubic-bezier\(0\.2, 0, 0, 1\)"))
     assert not errors, errors
 

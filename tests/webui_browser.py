@@ -714,11 +714,11 @@ def finger(page):
     a slow drag, a flick and a finger that rests before it lifts need no
     sleep."""
     cdp = page.context.new_cdp_session(page)
-    at = {"down": False, "t": time.time()}
+    at = {"down": False, "t": 0.0}
 
     def touch(x=None, y=None, ms=16):
         kind = "touchEnd" if x is None else "touchMove" if at["down"] else "touchStart"
-        at.update(down=x is not None, t=(at["t"] if at["down"] else max(at["t"], time.time())) + ms / 1000)
+        at.update(down=x is not None, t=(at["t"] if at["down"] else max(at["t"], page.evaluate("Date.now()") / 1000)) + ms / 1000)
         cdp.send("Input.dispatchTouchEvent", {"type": kind, "timestamp": at["t"],
                                               "touchPoints": [] if x is None else [{"x": x, "y": y}]})
     return touch
@@ -728,8 +728,8 @@ def open_item(page, ref):
     """Open a Today row and wait for its thread in the chat pane."""
     from playwright.sync_api import expect
     row = page.locator(f".h-block[data-ref='{ref}'] > a")
-    if page.evaluate("!docked()") and page.locator("#item").is_visible() and not row.is_visible():
-        page.click("#item-back")  # a phone: another item's thread has the screen, Back shows the list
+    if page.evaluate("!docked() && !$('today-tray').open") and page.locator("#item").is_visible():
+        page.click("#item-back")  # a phone: another item's thread has the screen (its tray may still slide out), Back shows the list
         expect(page.locator("#today-tray")).to_be_visible()
     open_today(page)
     row.click()

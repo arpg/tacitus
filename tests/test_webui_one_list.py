@@ -568,19 +568,39 @@ def test_a_swipe_takes_only_a_choice_the_row_has_and_leaves_the_scroll_the_edge_
 
 
 def test_a_swiped_row_stays_off_until_the_bot_answers_and_a_refusal_brings_it_back(app):
+    """A short swipe as fast as a flick is no flick when the finger rested
+    before it let go. Rows swiped one after the other each stay off until
+    the bot answers."""
     from playwright.sync_api import expect
     page, stub, errors, touch, at = swipe_app(app, (382, 678))
-    ref, row = "item:deadline-w1", row_of(page, "item:deadline-w1")
+    ref, row = "reply:response-r1", row_of(page, "reply:response-r1")
     x0, y, w = at(ref)
+    touch(x0 + w - 60, y)  # as fast as a flick, but the finger rested before it let go
+    touch(x0 + w - 90, y)
+    touch(x0 + w - 120, y)
+    wait_for(lambda: row.evaluate(SWIPED)[::4], equals=[x0 - 60, True])
+    touch(ms=300)
+    wait_for(lambda: row.evaluate(SWIPED)[::4], equals=[x0, False])
+    settled(page)
+    wait_for(lambda: acts_of(stub), equals=[])
+    ref, row = "item:deadline-w1", row_of(page, "item:deadline-w1")
+    also, row2 = "reply:response-r2", row_of(page, "reply:response-r2")
     stub.act_gate.clear()  # the bot is slow to answer
-    touch(x0 + 60, y)
-    for dx in (60, 120, 180):
-        touch(x0 + 60 + dx, y, ms=200)
-    touch(ms=200)
-    wait_for(lambda: acts_of(stub), equals=[(ref, "done", None)])
-    wait_for(lambda: row.evaluate(SWIPED)[:2], equals=[x0 + round(w), "Done"])  # out of sight, its word in its place
+    off = []
+    for n, (r, li) in enumerate(((ref, row), (also, row2))):
+        x0, y, w = at(r)
+        touch(x0 + 60, y)
+        for dx in (60, 120, 180):
+            touch(x0 + 60 + dx, y, ms=200)
+        touch(ms=200)
+        wait_for(lambda: acts_of(stub), equals=[(ref, "done", None), (also, "done", None)][:n + 1])
+        off.append([x0 + round(w), "Done"])  # out of sight, its word in its place
+        wait_for(lambda: [page.evaluate("(refs) => refs.some((r) => listOf(r))", [ref, also][:n + 1]),
+                          *(li.evaluate(SWIPED)[:2] for li in (row, row2)[:n + 1])],
+                 equals=[False, *off])  # Today read again without them: each is still off
     stub.act_gate.set()
     expect(row.locator(".h-said")).to_have_text("Done. It is off your list.")
+    expect(row2.locator(".h-said")).to_have_text("Done. It is off your list.")
     stub.act_answers["later"] = {"ok": False, "said": "Pick a day: tomorrow, Monday or a date within a year."}
     ref, row = "reply:response-r1", row_of(page, "reply:response-r1")
     x0, y, w = at(ref)

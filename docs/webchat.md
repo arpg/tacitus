@@ -2046,14 +2046,13 @@ nothing showed on the right and the item did not leave the list.
   it says so and offers the next item ("Next: <title>").
 - **A swipe on a touch screen.** In Today's list (the tray on a phone,
   the column beside chat on a wide touch screen) a swipe to the right on
-  a row makes the row's closing choice (Done; No reply needed for a row
-  that has it and no Done), and a swipe to the left makes Later until
-  tomorrow (`rowSwipe` in app.js). A row moves only toward a choice its
-  menu has: one with no closing choice does not move right, one with no
-  Later does not move left, and a letter, a card that waits for Send and
-  the row whose item is open do not swipe at all. The row follows the
-  finger, and the word of the choice shows in the gap it leaves ("Done"
-  or "No reply needed" at the left, "Later" at the right), in the muted
+  a row makes Done, and a swipe to the left makes Later until tomorrow
+  (`rowSwipe` in app.js). A row moves only toward a choice its menu has:
+  one with no Done does not move right, one with no Later does not move
+  left, and a letter, a card that waits for Send, the row whose item is
+  open and the rows folded under Open, not now do not swipe at all. The
+  row follows the finger, and the word of the choice shows in the gap it
+  leaves ("Done" at the left, "Later" at the right), in the muted
   colour until the row has come a third of its width and in the text's
   colour from there. Let go past a third, or with a flick (0.5 px a
   millisecond or more once it has come 40 px; a finger that rested before
@@ -2061,7 +2060,8 @@ nothing showed on the right and the item did not leave the list.
   exactly as a tap on its button makes it (`choose`, then `POST
   /api/home/act`; a left swipe sends Later with `tomorrow`): the row is
   its line with Undo. Until the bot answers, the row stays off and the
-  word keeps its place; a refusal brings the row back and a toast says
+  word keeps its place, each row of several swiped one after the other
+  (`S.swiped`); a refusal brings the row back and a toast says
   the bot's words. A shorter swipe springs back and sends nothing. After
   a left swipe the line offers Later's other near day beside Undo
   ("Monday", on the days Later has it): a tap takes the choice back and

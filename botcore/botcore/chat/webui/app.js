@@ -1859,8 +1859,8 @@ function closeToday() {
 }
 
 // A row of Today's list answers a sideways swipe on a touch screen (docs/webchat.md, The action list and the item's
-// thread): to the right its closing choice (Done, or No reply needed where it has no Done), to the left Later until
-// tomorrow, each only where the row's menu has it. The row follows the finger over the word of the choice. Let go past a
+// thread): to the right Done, to the left Later until tomorrow, each only where the row's menu has it. The row follows
+// the finger over the word of the choice. Let go past a
 // third of its width, or with a flick, and it slides off and the choice is made as its button makes it (choose); a
 // shorter swipe springs back. A drag up or down scrolls, and the screen's left 24 px are the phone's own back swipe.
 function rowSwipe() {
@@ -1869,7 +1869,7 @@ function rowSwipe() {
   onTouch($('thread-list'), (e) => {
     const { clientX: x, clientY: y } = e.touches[0], li = e.touches.length === 1 && x > 24 && e.target.closest('.h-list .h-block.has-menu'), it = li && listed(li.dataset.ref);
     const pick = (...ids) => ids.map((id) => rowActs(it).find((c) => c.id === id)).find(Boolean);
-    g = it ? { li, it, x0: x, y0: y, x, t: e.timeStamp, v: 0, right: pick('done', 'not_needed'), left: pick('later') } : null;
+    g = it ? { li, it, x0: x, y0: y, x, t: e.timeStamp, v: 0, right: pick('done'), left: pick('later') } : null;
   }, (e) => {
     if (!g) return;
     const { clientX: x, clientY: y } = e.touches[0], dx = x - g.x0, c = dx > 0 ? g.right : g.left;
@@ -1880,14 +1880,14 @@ function rowSwipe() {
     const s = g, v = s && e.timeStamp - s.t <= 100 ? s.v : 0; // a finger that rested before it let go did not flick
     g = null;
     if (!s || !s.w) return;
-    letGo(); // no click follows a swipe: what waited for one draws now
     const ref = refOf(s.it), left = s.dx < 0, go = e.type === 'touchend' && s.c && Math.abs(s.dx) > (v * s.dx > 0 && Math.abs(v) > .5 ? 40 : s.w / 3);
-    S.swiped = go ? { ref, word: s.c.label, cls: ` swipe past off${left ? ' left' : ''}` } : null;
-    lean(s.li, `${go ? (left ? -s.w : s.w) : 0}px`, s.c ? s.c.label : '', ` swipe${go ? ' past' : ''}${left ? ' left' : ''}`);
+    if (go) S.swiped.set(ref, { word: s.c.label, cls: ` swipe past off${left ? ' left' : ''}` }); // before what waited draws: a row made again is drawn off
+    letGo(); // no click follows a swipe: what waited for one draws now
+    if (itemLi(ref) === s.li) lean(s.li, `${go ? (left ? -s.w : s.w) : 0}px`, s.c ? s.c.label : '', ` swipe${go ? ' past' : ''}${left ? ' left' : ''}`);
     drawLater(async () => { // once it has slid: the choice, as a tap on it (a left swipe is Later's Tomorrow), and the row as it is now
       const out = go ? await choose(s.it, s.c, left ? 'tomorrow' : undefined) : null, a = S.homeActed.get(ref);
       if (out && out.ok && left && a) a.day = (s.c.options || []).find((o) => o.arg === 'monday'); // beside Undo: Later's other near day
-      S.swiped = null;
+      S.swiped.delete(ref);
       drawItem(ref);
       if (out && !out.ok) toast(out.said || 'That did not work.');
     }, 180);
@@ -1960,7 +1960,7 @@ const homeItem = (it) => {
         a.day ? h('button', { type: 'button', class: 'btn small', 'data-key': `${ref}/day`, onclick: () => undoItem(ref, a.undo).then(() => a.back && homeAct(a.it, 'later', a.day.arg)) }, a.day.label) : null,
         h('span', { class: 'h-quiet', 'data-end': a.end }, undoWords(a.end))) : null);
   }
-  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it), off = busy && S.swiped && S.swiped.ref === ref ? S.swiped : null; // swiped off: out of sight until the bot answers
+  const x = S.homeCards.get(ref) || it, busy = busyOn(it, x), c = projOf(it), off = S.swiped.get(ref); // swiped off: out of sight until the bot answers
   // The open item draws its own buttons (actsPart), so its row shows no menu while it is open.
   const acts = rowActs(it, x), menu = acts.length > 0 && !row && !sel, open = menu && S.rowMenu === ref;
   return h('li', { class: `${row ? '' : `req u-${it.urgency || 'calm'} `}h-block${sel ? ' sel' : ''}${pushNamed(it) ? ' named' : ''}${menu ? ' has-menu' : ''}${off ? off.cls : ''}`, 'data-ref': ref, 'data-swipe': off && off.word },
@@ -2200,7 +2200,7 @@ function lensHome(box, x, room) {
 // A choice acts at once (POST /api/home/act) and the card says what the bot did; one it can take back
 // offers Undo, counting down to the end of the bot's window (`undo_until`). The item holds its place from the tap until
 // then, though Home read again lacks it. No choice sends: Send is the request's card, opened in its item.
-Object.assign(S, { homeOpen: '', homeCards: new Map(), homeActed: new Map(), homeSaid: new Map(), homeIn: null, itemSeq: {}, undoMs: 30000,
+Object.assign(S, { homeOpen: '', homeCards: new Map(), homeActed: new Map(), homeSaid: new Map(), swiped: new Map(), homeIn: null, itemSeq: {}, undoMs: 30000,
   homeTop: {}, homeMore: new Set(), homeNotes: {} });
 const ready = (x) => Boolean(x && x.deeper && x.deeper.state === 'ready' && !x.deeper.stale);
 // The milliseconds left of the bot's Undo window ending at `until` (its clock's seconds); a clock far from the bot's reads its whole window.

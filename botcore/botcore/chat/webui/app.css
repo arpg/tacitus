@@ -863,7 +863,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
    Today its slim column at the right, wherever the fold falls (docs/webchat.md, Today beside chat). */
 
 /* Give the composer all of the visual viewport while the keyboard is up. */
-body.talk-full #channels, body.talk-full #threads, body.talk-full #chat-sky { display: none; }
+body.talk-full #channels, body.talk-full > #threads, body.talk-full #chat-sky { display: none; }
 body.talk-full #thread { grid-area: 1 / 1 / -1 / -1; }
 body.talk-full #thread > .bar { flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
 body.talk-full .t-heads { flex-basis: auto; }
