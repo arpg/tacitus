@@ -834,10 +834,10 @@ def decide(messages: list[dict], *, channel: dict | None = None,
 
 # What each state means, the same words for the local and the hosted step.
 STATES_TEXT = """The states:
-- needs_you: the owner must do the next thing (answer a question from the bot, pick an option, decide, approve).
+- needs_you: what the owner asked for cannot finish without them (the bot asked a question it needs answered, options to pick from, a decision, an approval).
 - working: the bot is busy with the owner's request and has not answered yet.
 - waiting: the conversation waits on someone else (a reply from another person) or on a date.
-- done: nothing is left to do in this conversation.
+- done: nothing is left to do in this conversation. The bot did what the owner asked: that is done too when its answer ends with an offer of more work, a note about something else, or a question the owner may leave unanswered ("If it is a repeat, tell me and I will close it", "Do you have a target date? I can also draft the email").
 - none: no action is implied (a briefing, a digest, a notice, small talk)."""
 
 PROMPT = """You read one conversation from a chat between a person (the owner) and their assistant bot. Say what state the conversation is in now.
