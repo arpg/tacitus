@@ -3540,12 +3540,75 @@ def _graph_time(value: str):
         return None
 
 
+def _link_text(m) -> str:
+    """An <a> as its words and its address, out of any safelink."""
+    import html
+    from list_digest import unwrap_url
+    url, words = unwrap_url(html.unescape(m.group(1))), re.sub(r"<[^>]+>", "", m.group(2)).strip()
+    if not url.startswith(("http://", "https://")):
+        return words
+    url = html.escape(url, quote=False)
+    return url if not words or words.startswith("http") else f"{words} ({url})"
+
+
+def _card_words(node) -> list:
+    """The texts and addresses in a Teams card's JSON."""
+    if isinstance(node, list):
+        return [w for x in node for w in _card_words(x)]
+    if not isinstance(node, dict):
+        return []
+    own = [v for k, v in node.items() if isinstance(v, str) and (
+        k in ("title", "subtitle", "text") or k in ("url", "value") and v.startswith("http"))]
+    return own + [w for v in node.values() if isinstance(v, (dict, list)) for w in _card_words(v)]
+
+
+def _teams_text(msg: dict, quoted=None) -> str:
+    """A Teams message as plain text: links with their addresses, then a line
+    for each attachment (the message it quotes, a file, a card).
+    `quoted(id)` reads a quoted message; without it, or when that fails, the
+    quote is the short preview Teams keeps."""
+    text = re.sub(r"<attachment[^>]*>.*?</attachment>", "", (msg.get("body") or {}).get("content") or "", flags=re.S)
+    lines = [_strip_html(re.sub(r'<a\b[^>]*?\bhref="([^"]*)"[^>]*>(.*?)</a>', _link_text, text, flags=re.S))]
+    for a in msg.get("attachments") or []:
+        try:
+            card = json.loads(a.get("content") or "{}")
+        except ValueError:
+            card = {}
+        if a.get("contentType") == "messageReference" and isinstance(card, dict):
+            who = ((card.get("messageSender") or {}).get("user") or {}).get("displayName") or "?"
+            said = card.get("messagePreview") or ""
+            try:
+                said = (quoted and _teams_text(quoted(card["messageId"]))) or said
+            except Exception as e:
+                log.warning(f"a quoted Teams message was not read: {type(e).__name__}")
+            lines.append(f'[quotes {who}: "{said}"]')
+        elif a.get("contentUrl"):
+            lines.append(f"[file: {a.get('name') or 'no name'} {a['contentUrl']}]")
+        else:
+            words = " | ".join(dict.fromkeys(_card_words(card)))[:2000]
+            lines.append(f"[card: {words}]" if words else "[attachment]")
+    return "\n".join(x for x in lines if x)
+
+
+def _quoted_authors(msg: dict) -> list:
+    """Who wrote the messages this one quotes, for the keep rules."""
+    out = []
+    for a in msg.get("attachments") or []:
+        if a.get("contentType") == "messageReference":
+            try:
+                out.append((json.loads(a.get("content") or "{}").get("messageSender") or {}).get("user") or {})
+            except (ValueError, AttributeError):
+                continue
+    return out
+
+
 def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
     """Recent Teams 1:1 and group chats through Graph, in the shape the
     teams-dms plugin prints under "chats": [{chat_id, chat_type,
     display_name, email, messages: [{id, from, body, body_preview, created,
     message_type}]}], newest message first. `body` is the whole message
-    text; a group's display_name is its topic, else its members' names.
+    text, with its links, files and the message it quotes (_teams_text); a
+    group's display_name is its topic, else its members' names.
     `members` ([{displayName, email, userId}]) is every other person in the
     chat and every other author, for the keep rules alone
     (mail_privacy.chats_view, which takes it off again): an entry's email
@@ -3595,12 +3658,14 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
                 if m.get("messageType") != "message" or m.get("deletedDateTime") \
                         or created is None or created < cutoff:
                     continue
-                body = _strip_html((m.get("body") or {}).get("content", "") or "")
+                body = _teams_text(m, lambda mid, cid=chat["id"]: _chat_get(
+                    f"/chats/{cid}/messages/{mid}", token, {}))
                 author = (m.get("from") or {}).get("user") or {}
-                if author.get("id") and author["id"] not in known:
-                    known.add(author["id"])
-                    members.append({"displayName": author.get("displayName") or "", "email": "",
-                                    "userId": author["id"]})
+                for who in (author, *_quoted_authors(m)):
+                    if who.get("id") and who["id"] not in known:
+                        known.add(who["id"])
+                        members.append({"displayName": who.get("displayName") or "", "email": "",
+                                        "userId": who["id"]})
                 messages.append({
                     "id": m.get("id", ""),
                     "from": author.get("displayName") or "?",
