@@ -388,7 +388,7 @@ def test_the_scene_ends_above_chat_and_an_old_today_is_read_again(app):
     page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
     shown(page, s)
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
-    page.locator("#today-open").click()
+    page.locator("#today-peek").click()
     wait_for(lambda: page.evaluate("S.homeAt > 0"))
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
     expect(page.locator(".h-stale")).to_have_count(0)                  # no line about it: Today is read again

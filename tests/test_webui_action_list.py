@@ -137,7 +137,7 @@ def test_phone_today_returns_to_the_row_and_preserves_the_chat_draft(app):
     page.keyboard.press("Escape")
     expect(tray).to_be_hidden()
     expect(draft).to_have_value("An unsent chat draft")
-    expect(page.locator("#today-open")).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#today-peek")).to_have_attribute("aria-expanded", "false")
     assert not errors, errors
 
 
