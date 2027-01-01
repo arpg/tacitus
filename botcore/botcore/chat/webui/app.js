@@ -1368,7 +1368,6 @@ const CARD_KINDS = new Set(['card', 'status']);
 // Refresh Today and the current channel together so their counts and marks agree.
 function renderThreads() {
   if (homeOn()) {
-    renderChatSky();
     drawPeek();
     document.title = pageTitle();
     keepField($('thread-list'), () => renderHome($('thread-list')));
@@ -1789,7 +1788,7 @@ function placeToday() {
     $('thread-list').scrollTop = S.todayScroll || 0;
   } else if (!docked() && pane.parentNode !== tray) {
     tray.append(pane);
-    $('chat-sky').after(install);
+    $('thread').prepend(install);
   }
 }
 
@@ -1912,29 +1911,11 @@ const items = (list, label, kind) => h('ul', { class: 'h-items', 'aria-label': l
 const DONE_KINDS = new Set(['closed', 'answered']);
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-// The sky where the owner is (docs/webchat.md, The sky): a scene above chat. The bot sends sky.svg's layers
-// back to front for each place they sit, the hour, the weather and where the sun or the moon stands; the page only stacks
-// them, and the words sit at the right of the day. The drift of clouds and snow stops while the sky is off screen.
-const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
-const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
-// Each layer twice more on each side for a wide window (sky.css), the nearer copy mirrored, so every edge meets its own twin.
-// What makes the place (LANDMARK: in columns 200 to 440 of every scenery) is in the middle copy alone, as past about 2,000 px
-// it would show backwards or twice: the others keep those layers' outer columns (OUTER) and hide a window that lies on it.
-const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
-const LANDMARK = /#(house|gold|door|smoke|(far|mid|cap)-mark)$/, OUTER = (href) => (LANDMARK.test(href) ? { mask: 'url(#sky-edge)' } : /#window$/.test(href) ? { mask: 'url(#sky-pane)' } : {});
-const skyMasks = (land, r = (x, width) => svgEl('rect', { x, width, height: 40, fill: '#fff' })) => svgEl('defs', {}, svgEl('mask', { id: 'sky-edge' }, r(0, 200), r(440, 200)),
-  svgEl('mask', { id: 'sky-pane' }, r(200, 240), ...land.filter((x) => LANDMARK.test(x)).map((href) => svgEl('use', { href })), r(0, 200), r(440, 200)));
-function skyScene(head, s) {
-  head.classList.add('scene', `sc-${s.look || s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
-  ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
-  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }, ...(k === 'land' ? [skyMasks(s.land)] : [])); (k === 'body' ? [0] : [0, -1, 1, -2, 2]).forEach((i) => [s[k]].flat().forEach((href) => art.append(svgEl('use', { href, ...TILE(i), ...(i && k === 'land' ? OUTER(href) : {}) })))); return h('div', { class: `sc-${k}` }, art); };
-  head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, h('div', { class: 'h-stage' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer))));
-  head.append(h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: 'h-sky', role: s.ask ? null : 'img', 'aria-label': s.say,
-    onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
-    s.at ? `at ${s.at}` : s.label), h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line))));
-  if (skySeen) { skySeen.disconnect(); skySeen.observe(head); }
-}
-// Follow where I am (docs/webchat.md, The sky): this browser's own key, so Tacitus keeps each device's time zone apart; when
+// The forecast (docs/webchat.md, Weather): the one fact about the day, a quiet line at the top of Today, every word the
+// bot's; on a trip with no place it is a button, "Where am I?", that sends this device's place on that tap alone.
+const foreLine = (s) => (!s || !(s.line || s.ask) ? null : s.ask ? h('button', { type: 'button', class: 'h-fore', onclick: skyHere }, `${s.line} `, h('span', { class: 'sky-ask' }, s.ask))
+  : h('p', { class: 'h-fore' }, s.line));
+// Follow where I am (docs/webchat.md, Weather): this browser's own key, so Tacitus keeps each device's time zone apart; when
 // Home asks (`want`) and this browser already may tell where it is, its place goes, rounded here to 0.1 degree. The
 // browser's own location prompt opens only from the owner's tap in Settings.
 const DEVICE_KEY = 'tacitus-device', devKey = () => { try { let k = localStorage.getItem(DEVICE_KEY); if (!k) localStorage.setItem(DEVICE_KEY, k = crypto.randomUUID().replace(/-/g, '').slice(0, 16)); return k; } catch { return ''; } };
@@ -2018,27 +1999,8 @@ function commuteCard(c, folded = false) {
     c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
 }
 
-// Today's heading over chat: the date and one count line, both the bot's, built in code ("7 things. 2 due today,
-// 1 overdue."). No model writes it, and it never says anything about Tacitus itself: the status light does.
-function renderChatSky() {
-  const x = S.home, box = $('chat-sky');
-  const hidden = !x || Boolean(lensRoom());
-  const sig = hidden ? '' : JSON.stringify([x.day, x.heading, x.sky]);
-  if (box.hidden === hidden && (hidden || box.dataset.sig === sig)) return;
-  const stick = nearBottom();
-  box.hidden = hidden;
-  if (!hidden && box.dataset.sig !== sig) {
-    const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
-      h('p', { class: 'h-greet h-count-line' }, x.heading || ''));
-    if (x.sky) skyScene(head, x.sky);
-    else skySeen?.disconnect();
-    box.dataset.sig = sig;
-    box.replaceChildren(head);
-  }
-  if (stick) toBottom();
-}
-
-// Today in its pane (docs/webchat.md, Today): the one list, in the bot's order, folded after a screen or so behind
+// Today in its pane (docs/webchat.md, Today): the forecast line where weather is on; the count line, the bot's, built in
+// code ("7 things. 2 due today, 1 overdue."); then the one list, in the bot's order, folded after a screen or so behind
 // "Show N more" in the same order (a fold, not a judgment), what a push named marked; then each part under it folded
 // to one line: what he set aside himself (Open, not now), what got done today, today's calendar, what to read, the briefing where
 // it goes to Home alone, the commute where it is on; Give a file last.
@@ -2050,7 +2012,7 @@ function renderHome(box) {
   const rows = withActed(x.left, 'left'), marked = rows.filter(pushNamed);
   if ([...marked, rows.find((it) => refOf(it) === S.item)].some((it) => it && rows.indexOf(it) >= FOLD_AT)) S.listAll = true; // a row a push named, or the one open, is never under the fold
   const cut = S.listAll || rows.length <= FOLD_AT + 2 ? rows.length : FOLD_AT;
-  const main = [h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)), // over chat where docked
+  const main = [foreLine(x.sky), h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head h-count-head' }, h('h2', {}, x.heading)),
     S.named && !marked.length ? h('p', { class: 'h-quiet h-gone-named', role: 'status' }, 'What that notification named is off your list now.') : null,
     rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
     rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more',
@@ -2108,7 +2070,7 @@ function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
   const out = waitingOut(room), done = mine(x.done), held = mine(x.held);
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, foreLine(x.sky),
     h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
   h('div', { class: 'h-main' }, out && main ? h('p', { class: 'h-shape' }, `${out} ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
     h('a', { href: hashFor(main.id) }, 'Show everything')) : null,
@@ -5390,7 +5352,7 @@ async function settingsPage(page, again = false) {
     $('home-note').textContent = '';
     const reads = [
       call('GET', '/settings/home').then(draw(renderHomeSettings), failed('home-note')),
-      call('GET', '/settings/sky').then(draw(again ? skyAgain : renderSky), () => { if (!again && settingsPage.run === run) $('sky-rows').hidden = true; })]; // a bot without the sky has no page
+      call('GET', '/settings/sky').then(draw(again ? skyAgain : renderSky), () => { if (!again && settingsPage.run === run) $('sky-rows').hidden = true; })]; // a bot without the weather line has no page
     const tidy = ((S.me && S.me.settings) || []).includes('tidy'); // the owner's own copy
     if (!again || !tidy) $('tidy-rows').hidden = true;
     if (tidy) reads.push(call('GET', '/settings/tidy').then(draw(renderTidy), () => {}));
@@ -5633,17 +5595,13 @@ function renderTidy(d) {
 const saveTidy = (mode) => call('POST', '/settings/tidy', { mode }).then((d) => { renderTidy(d); $('tidy-note').textContent = 'Saved.'; },
   (e) => { $('tidy-note').textContent = `Not saved: ${e.message}`; call('GET', '/settings/tidy').then(renderTidy, () => {}); });
 
-// The sky's part of Home's page (docs/webchat.md, The sky): a choice saves on change, the place on Save; the location
+// Weather's part of Home's page (docs/webchat.md, Weather): a choice saves on change, the place on Save; the location
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
 function renderSky(d, boxes = true) {
   $('sky-rows').hidden = false;
-  const pick = (c) => h('label', {}, h('input', { type: 'radio', name: 'scenery', value: c.id }), ` ${c.name}`), groups = (d.sceneries || []).filter((c) => c.group);
-  if (d.sceneries) { $('sky-sceneries').replaceChildren(...[{ id: 'match', name: 'Match my place' }, ...d.sceneries.filter((c) => !c.group)].map(pick)); $('sky-cities').replaceChildren(...groups.map(pick)); }
-  $('sky-group').textContent = (groups[0] || {}).group || ''; $('sky-group').hidden = $('sky-cities').hidden = !groups.length;
   $('sky-rows').querySelectorAll('[name]').forEach((el) => { el.checked = el.type === 'checkbox' ? d[el.name] === true : d[el.name] === el.value; });
   skyBoxes().forEach((el) => { el.defaultValue = (d.place || {})[el.id.slice(4)] ?? ''; if (boxes) el.value = el.defaultValue; });
   $('sky-note').textContent = d.note || '';
-  $('sky-matched').textContent = d.matched || '';
   geoState().then((g) => { // the tap that lets Tacitus follow this device, unless the browser says it may already, or never
     $('sky-allow').hidden = !d.follow || !navigator.geolocation || g === 'granted' || g === 'denied';
     $('sky-following').textContent = [d.following, d.follow && g === 'denied' ? `This browser does not let ${B.product} know where this device is; you can allow it in its settings for this site.` : ''].filter(Boolean).join(' ');

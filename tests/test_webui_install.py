@@ -56,7 +56,7 @@ def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
     wait_for(lambda: abs(page.evaluate("Number(localStorage.getItem('tacitus-install-hidden'))") / 1000 - time.time()) < 60)
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator(".h-greet")).to_be_visible()
+    wait_for(lambda: page.evaluate("Boolean(S.home)"))
     expect(line).to_be_hidden()
     # Thirty days on, it is back.
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now() - 31 * 864e5))")
@@ -71,7 +71,7 @@ def test_the_installed_app_shows_no_install_line(app):
     page, stub, errors = app(init=IOS_APP, home=_home())
     page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(FAKE_PROMPT)
-    expect(page.locator(".h-greet")).to_be_visible()
+    wait_for(lambda: page.evaluate("Boolean(S.home)"))
     expect(page.locator("#install")).to_be_hidden()
     assert not errors, errors
 

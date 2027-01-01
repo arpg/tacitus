@@ -21,7 +21,7 @@ The sources (read-only):
              the live rows, as `ledger.py reply-queue` reads them) and the
              rows closed since yesterday, read-only
   travel     travel mode (quiet_hours) and the all-day blocks of today's
-             calendar, for the sky alone
+             calendar, for the forecast line alone
   store      the web chat's own store: the briefing text the briefing lane
              handed to Home, what a choice on an item waits on
 
@@ -262,8 +262,8 @@ class Sources:
     rows: dict | None = None
     closed: list = field(default_factory=list)
     travel: dict = field(default_factory=dict)
-    # The sky's settings, the trip's place and the weather kept on
-    # disk (sky.read); empty: no tile.
+    # The weather's settings, the trip's place and the weather kept on
+    # disk (sky.read); empty: no forecast line.
     sky: dict = field(default_factory=dict)
     # The commute card as commute.card draws it (Home.payload, with the
     # web block's `home.commute` "on"); empty: no card.
@@ -1568,7 +1568,6 @@ def build(src: Sources) -> dict:
         # when what it says stops being true: midnight (today's dates), an event's start or end
         "stale_after": _stale_after(src, evs),
         "date": local.isoformat(),
-        "day": f"{local.strftime('%A')}, {local.strftime('%B')} {local.day}",
         "heading": heading(src, items),
         "left": [_public(x) for x in items],
         "held": [_public(x) for x in mine],
@@ -1579,7 +1578,7 @@ def build(src: Sources) -> dict:
         # the briefing's text only where it went to Home alone: else it is in chat
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],
-        # The sky where the owner is, ready to draw (sky.py), or None.
+        # The forecast line at the top of Today (sky.tile), or None with weather off.
         "sky": _sky.tile(src, md),
         # The commute card where it is on and shows (commute.card: its own
         # morning window), on a normal day (no commute on a trip or a
@@ -2213,7 +2212,7 @@ class Home:
         self._tree_thread = threading.Thread(target=run, name="webchat-home-item-tree", daemon=True)
         self._tree_thread.start()
 
-    # the sky's "Where am I?" (sky.py)
+    # the forecast line's "Where am I?" (sky.py)
 
     def here(self, lat, lon, tz: str = "") -> dict:
         """POST /api/home/here: the place of the device that asks, for this
@@ -2222,7 +2221,7 @@ class Home:
         self.changed()
         return out
 
-    # Follow where I am (docs/webchat.md, The sky): a device the front end lets report
+    # Follow where I am (docs/webchat.md, Weather): a device the front end lets report
     # (the owner's own web chat, or a phone of his at "all") sends its time zone with each
     # read of Home and, when Home asks, its place rounded on the device.
 

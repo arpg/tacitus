@@ -60,7 +60,8 @@ def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme
     """Chat fills narrow screens and shares desktop screens with Today."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, scheme)
-    expect(page.locator("#chat-sky .h-day")).to_be_visible()  # the date over chat; no greeting
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text(stub.home["heading"])  # the count line heads Today's list
+    expect(page.locator("#chat-sky, .h-day, .h-scene")).to_have_count(0)  # no date, no picture, nothing over chat
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
     expect(page.locator("#talk-name")).to_have_text("Chat")
     expect(page.locator("#text")).to_be_visible()
@@ -234,7 +235,8 @@ def test_today_is_one_list_in_the_bots_order_each_row_with_its_reason(app, width
     wait_for(lambda: rows.evaluate_all("(els) => els.map((e) => [e.dataset.ref, e.querySelector('.h-reason, .h-after').textContent])"),
              equals=want)
     expect(page.locator(".h-actions")).to_have_count(0)
-    expect(page.locator("#chat-sky .h-count-line")).to_have_text(stub.home["heading"])
+    expect(page.locator("#thread-list .h-count-head h2")).to_be_visible()  # the count line heads the list, in the tray and in the column
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text(stub.home["heading"])
     for gone in ("Left for you", "Your next gap", "Open the first one", "done so far", "Since you last checked in"):
         expect(page.get_by_text(gone)).to_have_count(0)
     assert not errors, errors
@@ -267,7 +269,7 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
-    expect(page.locator("#chat-sky .h-day")).to_be_visible()
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text(stub.home["heading"])
     room = page.locator("#channel-list .chip.room", has_text="Example project")
     room.click()
     expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}")  # the room's threads
@@ -303,7 +305,7 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     p["left"][2]["project"] = "example-project"  # the room's own name
     p["left"][3]["urgency"] = "overdue"
     page, stub, errors = open_at(app, 1280, home=p)
-    expect(page.locator("#chat-sky .h-day")).to_be_visible()
+    expect(page.locator("#thread-list .h-count-head h2")).to_be_visible()
     page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
     rows = page.locator(".h-lens .h-list:not(.h-late) .h-items > li .h-title")
     expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"]])

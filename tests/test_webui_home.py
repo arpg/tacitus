@@ -43,13 +43,14 @@ def home_app(app, state="normal", **kw):
     return app(home=home(state), home_src=lambda tz: F.sources(state, dm=W.DM, main=W.MAIN), **kw)
 
 
-def test_the_app_opens_beside_today_with_the_date_the_count_and_one_list(app):
+def test_the_app_opens_beside_today_with_the_count_and_one_list(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, push=True)
     expect(page).to_have_url(re.compile(r"#/stream%3A9$"))  # Today, with the EA channel's conversation beside it
     p = stub.home
-    expect(page.locator("#chat-sky .h-day")).to_have_text(p["day"])
-    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")  # the draft that waits for Send is one of them
+    expect(page.locator("#thread-list .h-count-head h2")).to_be_visible()  # the count line heads Today's list
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text("6 things.")  # the draft that waits for Send is one of them
+    expect(page.locator("#chat-sky, .h-day")).to_have_count(0)  # no date, and nothing over chat
     expect(page.locator(".h-vote, .h-tally, .h-next, .h-actions, .h-since, .h-question")).to_have_count(0)
     items = page.locator(".h-main .h-items > li")
     expect(items).to_have_count(6)
@@ -151,9 +152,9 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
 def test_a_home_event_draws_the_empty_list_plainly(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
-    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text("6 things.")
     stub.set_home(home("done"))
-    expect(page.locator("#chat-sky .h-count-line")).to_have_text("Nothing waits for you.")
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text("Nothing waits for you.")
     expect(page.locator(".h-main .h-items")).to_have_count(0)
     expect(page.get_by_text("Close the app and go do something else.")).to_have_count(0)  # no cheer
     assert not errors, errors
@@ -166,7 +167,7 @@ def test_a_red_light_is_the_status_icons_to_say_never_todays(app):
          "line": "Tacitus is signed out of Outlook.", "todo": "", "since": time.time(), "read": False}]}
     page, stub, errors = home_app(app, status=red)
     expect(page.locator("#light-nav")).to_be_visible()
-    expect(page.locator("#chat-sky .h-count-line")).to_have_text("6 things.")
+    expect(page.locator("#thread-list .h-count-head h2")).to_have_text("6 things.")
     expect(page.locator(".h-alert")).to_have_count(0)
     expect(page.get_by_text("This page may be out of date.")).to_have_count(0)
     assert not errors, errors
@@ -309,7 +310,7 @@ def test_a_phone_at_382_and_390_scrolls_up_and_down_only_and_every_control_takes
         for state in ("normal", "vacation"):
             page, stub, errors = home_app(app, state, viewport={"width": width, "height": 800},
                                           context={"has_touch": True, "is_mobile": True, **CLOCK})
-            expect(page.locator("#chat-sky .h-count-line")).to_be_visible()
+            expect(page.locator("#thread-list .h-count-head h2")).to_have_count(1)
             page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")
             wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
             wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)

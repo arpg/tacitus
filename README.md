@@ -397,7 +397,7 @@ you must publish your changes under the same license. The authors may
 also offer Tacitus under other terms, so contributions come in under the
 contributor license in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Map data. The table Home's sky matches its scenery from
+Map data. The places table shipped with Tacitus
 (`preprocessor/sky_places.bin`, built by `scripts/sky_places.py`) is made
 from [Natural Earth](https://www.naturalearthdata.com/) populated places
 and land (public domain) and from Beck, H.E., N.E. Zimmermann, T.R.

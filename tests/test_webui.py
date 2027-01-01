@@ -39,7 +39,7 @@ from webui_browser import (  # noqa: E402,F401
 # -- the files -------------------------------------------------------------
 
 FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js",
-         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg", "sky.svg", "sky.css"]
+         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg"]
 
 
 TEXT_FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js"]
@@ -65,13 +65,26 @@ def test_every_file_is_there():
     assert not missing, missing
 
 
+def test_the_app_ships_no_picture_of_the_sky_no_date_and_no_band_over_chat():
+    """The sky picture, its sheet and its sceneries are not shipped or kept
+    for offline use, and the page has no place over chat for a date, a
+    place label or a sun line: the forecast is one line the bot writes,
+    drawn at the top of Today (docs/webchat.md, Weather)."""
+    assert sorted(p.name for p in WEBUI.iterdir()) == sorted(FILES)  # no sky.css, no sky.svg, no scenery folder
+    for name in ("index.html", "app.js", "app.css", "bundle.js", "sw.js"):
+        text = read(name)
+        for gone in ("sky.css", "sky.svg", "scenery", "chat-sky", "h-scene", "h-day", "sky-words", "Sun and moon"):
+            assert gone not in text, (name, gone)
+    app = read("app.js")
+    assert "x.day" not in app and app.count("foreLine(x.sky)") == 2  # Today's top, and a project's
+
+
 def test_the_page_loads_its_files_by_relative_path():
     tags = refs()
     scripts = [a.get("src") for t, a in tags if t == "script"]
     links = {a.get("rel"): a.get("href") for t, a in tags if t == "link" and a.get("rel") != "stylesheet"}
     assert scripts == ["bundle.js", "qr.js", "app.js"]
-    # the app's own, then the sky tile's sprite palette (docs/webchat.md, The sky)
-    assert [a.get("href") for t, a in tags if t == "link" and a.get("rel") == "stylesheet"] == ["app.css", "sky.css"]
+    assert [a.get("href") for t, a in tags if t == "link" and a.get("rel") == "stylesheet"] == ["app.css"]
     assert links["manifest"] == "manifest.webmanifest"
     assert links["icon"] == "favicon.svg"
     assert links["apple-touch-icon"] == "icon-180.png"

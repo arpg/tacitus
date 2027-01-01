@@ -520,7 +520,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"briefing", "answers"}`, `answers` `"thread"` or `"home"`; for `week` (This week, only read; Home, This week): `{"lines": [...], "patterns": [...]}`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; for `opened` (Models, the private threads the owner opened): `{"threads": [{"id", "title", "who", "at"}], "label"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>` | Today as the app draws it (Home): `{"as_of", "stale_after", "date", "heading", "left": [item] (the one list, in its order), "held": [item] (Open, not now), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "calendar": [{"title", "start", "end", "all_day", "past"}], "reports": [{"kind", "title", "text", "at"}] (where the briefing goes to Home alone), "sky": {"line", "ask", "want"?} \| null (the forecast line, Weather), "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "next": {"n", "file", "button", "copied"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "ref", "kind": "request" \| "reply" \| "item" \| ..., "label", "title", "detail", "why", "why_kind", "urgency", "due", "fire", "href"? \| "ask"?, "project"?, "after"?, "acts"?}`. Every word is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); an older copy's `checkin` and `full` change nothing. Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "todo_away"?, "since", "until"?, "action"?, "read"}], "history": [{"key", "id", "level": "ok" \| "warn" \| "problem" \| "info", "title", "line", "since", "until": null \| t, "how": "" \| "fixed" \| "read" \| "event", "changes": [{"at", "what": "back" \| "changed", "level", "title"}], "details"?}], "news", "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked, by a condition's id or a history entry's `key` (a report's or a notice's own text, or a past condition's words, times and log lines) (Status light); 404 for neither; 403 "Details show only in Tacitus on your own network." for a relayed request |
 | POST | `/api/status/{id}/read` | `{}` → the summary as `GET /api/status` gives it: the owner read a notice, which ends in the history as read; 404 for an id that is no notice on the light; 403 for a relayed request, as above |
@@ -1149,7 +1149,7 @@ me, rather just prioritize order."
 | Today's calendar (`calendar`) | today's events from the briefing, each placed by its own start (a declined or cancelled one left out; one that ended `past`). When the calendars on this Mac were not read, or the record of which calendar is yours cannot be, the reason stands in place of "Nothing on your calendar today." (`calendar_not_read`) |
 | The briefing (`reports`) | today's text only where the briefing goes to Home alone (`home.briefing` "home"); with "both" (the default) it is in chat and Today shows nothing of it |
 | The commute card (`commute`) | where the web block's `home.commute` is "on", Claude is set up on the computer and the card shows (its own morning window, `commute.card`), on a normal day; drawn folded to its one line |
-| The sky (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for its scenery alone |
+| The forecast line (`sky`) | `sky.tile`, with the travel and vacation reading of the day (`mode`: an all-day vacation or out-of-office block, a trip or conference block, travel mode or a device in another zone) for the place of its forecast alone |
 
 `stale_after` is midnight or an event's start or end: the app reads Today
 again then, for "Due today" and the calendar.
@@ -1475,8 +1475,10 @@ push about some items: A push names its items, below) opens Today with the
 rows it names marked and in view. On a phone upright the line above the
 composer opens it. On a computer and a phone
 on its side Today is a slim column at the right of chat (Home beside the
-conversation). Over chat sit the date and the count line; in the tray on
-a phone the list's head says the count line too. A row
+conversation). Nothing stands over chat. Today starts with the forecast
+line where weather is on (Weather, below), then the count line, which
+heads the list at every width ("7 things. 2 due today, 1 overdue."); on a
+phone the line above the composer carries the number. A row
 is one or two lines: its title on one line (cut, the whole in its
 tooltip), and under it its reason, its project's colour and Working; its
 urgency edge at the left; a menu (the dots at its right) holds its quick
@@ -1538,82 +1540,80 @@ the same way, sealed end to end. The Settings page changes
 only in the owner's own web chat. The health room and debug-only content
 never reach Home.
 
-### The sky
+### Weather
 
-Above the conversation, a pixel-art scene shows the sky where the owner
-is: the sky's colours by the hour, the sun or the moon (with its real
-phase) where it stands, the weather now, and a land under it that he
-chooses (mountains, a city, a desert, a coast, or one of sixteen named
-cities). Beside the day sit the
-place, the temperature and one line for the rest of the day or the night
-("Rain from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the
-one decorative thing on Home, so it stays quiet: calm sky behind the
-words, the land and its small things below them.
+One line at the very top of Today says the forecast for the rest of the
+day, or of the night after sunset, where the owner is: "Rain from 3 pm",
+"Rain 3 to 5 pm", "Dry today, high 44°", "Clear tonight, 19°". It is the
+one fact about the day that Today carries. Nothing stands above the
+conversation: no picture of the sky, no date, no place label, no
+temperature beside the line, no time of the reading and no sunrise or
+sunset time, at any width. The line is in the tray on a phone and in the
+column beside chat on a wide window, and in a project's Today too.
 
-**The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`,
-ready to draw (`sky.tile`, one call in `home_screen.build`): `label` (the
-place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `temp`
-("41°" or empty), `line`, `at` (the reading's time once it is over an
-hour old), `read_at` (when the weather was read), `say` (the one sentence
-a screen reader says: "Cloudy, 41 degrees, rain from 3 pm, in Pine
-Hollow.") and `ask` ("Where am I?" or empty); and the scene: `scenery`,
-`look` (the colours `sky.css` gives it: the scenery's own, or `city` for
-a named city), `band` (the hour: `dawn` from 40 minutes before sunrise to 50 after,
-`golden` the 70 minutes before sunset, `dusk` the 45 after it, `night`
-and `day` the rest), `cover` (`clear`, `few`, `part`, `over`, `fog`,
-`wet`, `dark`, or `sky` with no weather), `fall` (what falls, or empty),
-`body` (`sun`, `moon-0` to `moon-7`, or empty while neither is up or
-clouds hide it), `x` and `h` (its place: 0 to 1 from where it rises to
-where it sets, and its height), `sky`, `land`, `drift` and `low` (the
-layers to draw, back to front, for each place they sit, each a link to
-its art: `sky.svg#rain`, `scenery/coast.svg#sea`) and `still`; `null` when the sky is off or no place can be named. The sun
-and the moon take a step every 20 minutes, so the sky changes a few times
-an hour and the `home` event goes out only then, or when the weather or
-the hour changes. No model is asked.
+**The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`
+(`sky.tile`, one call in `home_screen.build`): `{"line", "ask"}`, or
+`null` with weather off. `line` is the forecast, built in code from the
+hourly forecast (`sky._line`); no model is asked. `ask` is "Where am I?"
+on a trip with no place, else empty. The first match wins:
 
-- The sun and the moon are computed in the bot from the time and a
-  latitude and longitude, with no network: sunrise and sunset by the NOAA
-  solar formulas, the moon's phase (one of 8) and how much of it is lit by
-  Meeus' phase terms. South of the equator the moon is drawn lit on the
-  other side. The sun stands between sunrise and sunset; the moon shows
-  while it is up, from its hour angle (the sun's, less the moon's
-  elongation), so a growing moon shows in the evening and a waning one
-  only late at night.
-- The weather (WMO codes, mapped to a cover and what falls in one table, `sky.WMO`)
+| Now | The line |
+|---|---|
+| Something falls (drizzle, rain, heavy rain, sleet, snow, heavy snow, storms) | "Rain until 4 pm"; with no dry hour ahead, "Rain all day" or "Snow all night" |
+| Dry, and something falls later | "Rain from 3 pm"; when it stops before the day or the night ends, both hours: "Rain 3 to 5 pm", "Snow 11 am to 2 pm" |
+| Dry, and the wind is at 39 km/h or more | "Windy, 32 mph" |
+| A dry day | "Dry today, high 57°" |
+| A dry night | "Clear tonight, 19°", "Partly cloudy, 23°", "Cloudy tonight, 30°", "Foggy tonight, 30°" (the lowest hour) |
+
+- From 3 am to sunset the line covers now to midnight; after sunset it
+  covers the night, to sunrise. Sunrise and sunset are computed in the bot
+  from the time and a latitude and longitude, with no network (the NOAA
+  solar formulas); they are never shown.
+- The place stands before the line only when the forecast is not for the
+  owner's home: "Near Lisbon: rain from 3 pm", "Seaport: rain from 3 pm",
+  "Here: rain from 3 pm" where no city is near. At home the line names no
+  place.
+- The line shows while the reading kept is for that place and under three
+  hours old. After that nothing shows, until a new reading comes.
+- The weather (WMO codes, mapped to what falls in one table, `sky.WMO`)
   comes from a provider behind a small interface (`sky.PROVIDERS`;
   Open-Meteo by default: free, no key, worldwide). Only an owner process
   asks it (the bot, from Home's live read, `sky.read`), never the resident,
   the browser or a test.
-- **What leaves the machine**, only with "Weather too" and a place the
-  owner set: one HTTPS GET to `api.open-meteo.com` with the latitude and
-  longitude rounded to one decimal (about 11 km) and the names of the
-  fields asked for; the machine's internet address is seen as by any
-  website. No name, no time zone and no unit leave it (it asks in metric
-  and converts here). At most one request every 30 minutes, a failed one
-  included, at least a minute apart whatever the place, one at a time, and
-  only while a device reads Home or one looked in the last two hours. Each
-  request is in the owner-private outbound log (`outbound-owner.jsonl`).
-  The answer is kept in the owner-private `sky-weather.json`: shown while
-  it is under three hours old (with its time after the first hour), after
-  that the scene shows the sun and the moon alone.
+- **What leaves the machine.** Weather is on by default, and a request
+  goes out only for a place the owner, his phone or his calendar gave: a
+  saved home place, a place his phone sent with his permission (Follow
+  where I am), a "Where am I?" place, or a calendar place. An install that
+  never gave a place asks nothing; the city of a time zone alone is never
+  asked for. The request is one HTTPS GET to `api.open-meteo.com` with the
+  latitude and longitude rounded to one decimal (about 11 km) and the
+  names of the fields asked for; the machine's internet address is seen as
+  by any website. No name, no time zone and no unit leave it (it asks in
+  metric and converts here). At most one request every 30 minutes, a
+  failed one included, at least a minute apart whatever the place, one at
+  a time, and only while a device reads Home or one looked in the last two
+  hours. Each request is in the owner-private outbound log
+  (`outbound-owner.jsonl`). The answer is kept in the owner-private
+  `sky-weather.json`. Turning Weather off in Settings stops every request.
 
 **Where he is**, never guessed from mail (`sky.where`): at home, the home
-place he saved, else the principal city of the home time zone ("near
-Denver", from tzdata's `zone.tab`, no weather). While Home's mode is
+place he saved, else the principal city of the home time zone (from
+tzdata's `zone.tab`; no forecast is asked for it). While Home's mode is
 travel or vacation: the place "Where am I?" set on this trip (in the same
 time zone, younger than `home.sky.trip_days` days, 14 by default; it is
 not used once he is home); else today's trip block on the calendar when
 its location has coordinates, or a city tzdata names; else, in another
-time zone (the device's, or travel mode's), that zone's city, labelled
-"near Lisbon", with no weather, and the words beside the day become a button: "Where am
-I?" reads this device's location on that tap alone (the browser's own
-permission prompt) and sends it to the owner's own Tacitus (`POST
-/api/home/here`, `Home.here`, a chat action like a reaction, so a phone on
-the relay can send it), which keeps it for this trip.
+time zone (the device's, or travel mode's), that zone's city, with no
+forecast. The line's place then holds a button: "No forecast for this trip
+yet. Where am I?" reads this device's location on that tap alone (the
+browser's own permission prompt) and sends it to the owner's own Tacitus
+(`POST /api/home/here`, `Home.here`, a chat action like a reaction, so a
+phone on the relay can send it), which keeps it for this trip.
 
-**Follow where I am** (on by default; Settings, Home, The sky) keeps the
-sky where the owner's phone is, not where the machine running Tacitus is.
-Two signals, both from his own devices to his own Tacitus:
+**Follow where I am** (on by default; Settings, Home, Weather) keeps the
+forecast where the owner's phone is, not where the machine running Tacitus
+is. Two signals, both from his own devices to his own Tacitus, and both
+kept only while Weather is on:
 
 - The time zone, free and with no permission: every read of Home sends
   the device's zone (`tz`) and a key the browser keeps for itself
@@ -1624,7 +1624,8 @@ Two signals, both from his own devices to his own Tacitus:
 - The place, once he allowed it: when the browser already may tell where
   it is (`navigator.permissions` says "granted"), Home asks for it at
   most every `home.sky.follow_hours` (12 by default, twice a day) and at once after a
-  zone change (the payload's `sky.want`), and the page sends it rounded
+  zone change (the payload's `sky.want`, which the front end adds while
+  weather is on, with or without a line), and the page sends it rounded
   on the device to 0.1 degree (about 10 km; `POST /api/home/here` with
   `auto`), which the bot rounds so again (`sky.note_place`). The
   browser's own location prompt opens only from his tap on "Follow this
@@ -1632,22 +1633,22 @@ Two signals, both from his own devices to his own Tacitus:
   and Settings says where to change it.
   A place holds for those hours, and after them for as long as no
   device was seen in another time zone since (`sky.followed`): a phone not opened since last night keeps the
-  scene where it was, and does not fall back to the zone's city.
+  forecast where it was, and does not fall back to the zone's city.
 
-Where the scene is for (`sky.where`): the place "Where am I?" set on
+Where the forecast is for (`sky.where`): the place "Where am I?" set on
 this trip wins while it holds, until a place his phone sends after it
 is within `home.sky.trip_km` (80 km by default) of home; else the newest
 place younger than the follow hours, from any device, is a trip's place
 when it is farther than that from home, and home when it is nearer
-(with no home place set, home is only the zone's city, so the scene is
-then for the device's own place);
+(with no home place set, home is only the zone's city, so the forecast is
+then for the device's own place, with no name before it);
 else, away, today's trip block or the zone's city as before; else the
 newest zone seen, when it is not home's, places him roughly at its
 city from the zone table shipped with Tacitus (`preprocessor/sky_places.bin`,
-from tzdata's zone1970.tab, public domain), with no weather and the
+from tzdata's zone1970.tab, public domain), with no forecast and the
 Settings line "Roughly placed from your phone's time zone". A zone alone
 never outweighs a place younger than the follow hours, so a computer at
-home does not pull the sky back while the phone travels. Only devices at
+home does not pull the forecast back while the phone travels. Only devices at
 the owner's full level report (`_may_follow`): his own web chat, or a
 phone paired on the bot's own origin and approved at "all"; never a
 device paired on the relay's origin below "all", nor a computer handed
@@ -1655,183 +1656,40 @@ the hosted copy. Travel and vacation modes are as before.
 
 What is kept: each device's last zone and its last rounded place, with
 their times, in `sky.json`, at most 8 devices. None of it leaves the
-machine; with Weather too the weather request still sends only the
-rounded place the sky is for. Turning Follow where I am off stops every
-report and deletes what was kept, and the trip's place with it.
+machine; the weather request sends only the rounded place the forecast is
+for. Turning Follow where I am off, or Weather off, stops every report and
+deletes what was kept, and the trip's place with it.
 
 Not the IP address: the phone reaches Tacitus through the owner's
 tailnet or the relay, so the bot never sees the phone's public address;
 placing an address needs a third-party service or a large database; and
 mobile carriers place addresses far from the phone.
 
-**Settings** (Settings, Home, The sky; `/api/settings/sky`, the
+**Settings** (Settings, Home, Weather; `/api/settings/sky`, the
 owner-private `sky.json`; or `python3 preprocessor/sky.py
-mode|place|units|scenery|still|show|tile` as the owner): The sky is Off,
-Sun and moon (the default: nothing leaves the machine) or Weather too;
+mode|place|units|show|tile` as the owner): Weather, one switch, on by
+default (a file that says "off" stays off; any other saved value,
+the "sky" of an older version among them, means on); Units,
 temperature in °F or °C and wind in mph or km/h, by default from the
-country of the home time zone (°F and mph in the US); Scenery, Match my
-place (the default), Mountains, City, Desert, Coast, or one of the named
-cities listed under Cities, the land under the sky (his own choice wins wherever he is, and code never changes it);
-Still scenery, off by default, which stops the drift; Follow where I am
+country of the home time zone (°F and mph in the US); Follow where I am
 (above), on by default, with its line saying where it follows and the
 "Follow this device" tap; the home place, a name with a latitude and longitude, which "Use
 this device's location" fills from the browser's location on a tap (the
-boxes only: Save place sends them, to the owner's own Tacitus alone). Only
+boxes only: Save place sends them, to the owner's own Tacitus alone).
+With Weather off the page shows its switch alone. The page's data is
+`{"weather", "temp", "wind", "follow", "following", "place", "note"}`, and
+a save takes the same names. Only
 the owner's own web chat saves them, as for every settings page. Enter in
 a Settings field never closes Settings (its pages are one dialog form); in
 the home place it saves the place.
 
-**Match my place** (`sky.scenery_for`) picks the land on the owner's own
-machine from the place the sky is for: the home place (or the home zone's
-city until he saves one), and on a trip the trip's place, so the scene
-changes when he travels. Settings says what it matched ("Matched to your
-place: mountains."). The place is taken rounded to 0.1 degree, as the
-weather takes it. Within a named city's own reach (its file's
-`data-km`, from 12 km for Zurich to 70 km for Los Angeles and San
-Francisco, whose reach takes in the Bay Area) it is that city, the
-nearest when two reach. Else within `home.sky.city_km` (25 km by default) of the
-centre of a city of a million people it is a city, the reach growing
-with the city's size (0.7 to 1.6 times; the table holds the cities of
-250,000 people and more); else with the sea within `home.sky.coast_km`
-(15 km) a coast; else in a desert climate (Köppen-Geiger BWh or BWk) a
-desert; else mountains. Both distances are typed settings. The table is
-`preprocessor/sky_places.bin` (25 KB), built once by
-`scripts/sky_places.py` from Natural Earth's populated places and land at
-1:50m (public domain) and Beck et al. (2018)'s 0.5 degree Köppen-Geiger
-map (CC BY 4.0; credited in the README): the cities' positions and sizes
-with no names, a 0.25 degree land mask and a 0.5 degree desert and steppe
-grid. **Nothing is sent anywhere for it**: no lookup, no service. The
-only thing the sky sends is the weather's request with Weather too: the
-place rounded to about 11 km, to Open-Meteo, as above.
-
-**The app's side.** The scene is the first child of Home's header and
-takes no room of its own: it reaches up under the bar (which blurs it),
-out to both edges of Home's scrolling area at every width (up to a
-scrollbar that takes room, never under it or past it) and just under the
-first card, and fades into the page there. The land's top row is just
-under the date and the count line, so the land stands in the strip the
-header keeps under them, and the sun or the moon stands there too, never
-behind the words. The land is centred under the
-header, which spans the page: each layer repeats on each side out to the
-area's edges, the nearer copy mirrored so every edge meets its own twin.
-Where Home has two columns (1200 px and up) the sun or the moon runs
-across the header only, so it stays by the words on a wide window, and
-the plain parts of the right column start under the land. When a plain line comes first under the header ("Last updated
-...", a status alert) the scene ends above it, so the line sits on the
-page's own ground. With the sky off there is no scene and no room kept
-for one, and Home looks as it did before the sky. The words beside the
-day and the count line get a darker gray than Home's and a soft halo in the
-sky's own colour; every state, scenery, theme and width meets WCAG AA
-(tests/test_webui_sky.py measures the hardest skies where the glyphs lie).
-
-Its art is drawn by `scripts/sky_sprites.py`: pixel art of whole cells,
-one path per colour, two colours a layer (its fill and currentColor).
-`webui/sky.svg`, read by every page, holds the bodies (the sun, the moon
-in 8 phases), the sky (stars, the first star at dusk, birds on two
-mornings in three, clouds in three covers, rain, drizzle, sleet, snow, a
-bolt), and fog, low clouds and what falls over any land. Each scenery's
-land is a file of its own, `webui/scenery/<id>.svg`, whose title is its
-name and whose symbols are its layers (mountains: snowy peaks, hills with
-pines, a cabin whose chimney smokes at night; city: pale towers, a crane,
-nearer blocks with windows that light at night, a water tower; desert:
-mesas in bands of rock, cactuses, an adobe house; coast: the sea to the
-horizon, an island, a headland with a lighthouse whose lamp lights at
-night, a small boat). Home fetches a scenery's file only while that
-scenery is shown. The sceneries are the files present (`sky.sceneries`):
-the setting takes "match" or any of them, Settings lists them by their
-titles, and `app.js` holds no list of them, so a scenery is added as a
-file.
-
-**The city pack** (`scripts/sky_cities.py`, drawn with the rest by
-`sky_sprites.py`): sixteen named cities, each a skyline in the same
-pixel art with two or three of its landmarks where a phone shows them
-(right of the vote buttons on a 390 px screen), with no logos, text or
-signs. San Francisco (the bridge, the pyramid tower), Seattle (seen
-from the hill to its north: the needle with its wide saucer, its waist
-and its legs spread, downtown's towers with the tallest dark, the
-volcano's broad snowy cone behind), Washington DC (the Mall: the obelisk,
-far the tallest, its shaded side to the right; the great dome on its
-colonnade over the long wings; the memorial's colonnade; the low, even
-city behind the trees), New York (seen from the harbour: the tapered glass tower
-and its spire, the stepped tower with its mast and antenna, the crown of
-arches with its needle over a dense skyline of narrow towers, the bridge
-with its two arched stone towers and its cables, the river in front),
-Los Angeles (the green hills with the sign's nine letters a pale strip
-under the peak with the mast, the domed observatory on its spur,
-downtown's short cluster with the round tower's crown and the glass
-tower's sail and spire, tall palms in front), Paris (the lattice tower,
-the hill church), London (the
-clock tower, the wheel, the glass spike), Rome (the arena in tiers of
-arches, broken on one side, the great dome, umbrella pines), Zurich (the
-lake, the twin-towered church, the chain of the Alps), Tokyo (the
-volcano's snowy cone with its flat top clear of the roofs, the
-red-and-white lattice tower and its decks, the tall slim broadcast
-tower with its two decks), Sydney (the harbour from the east: the
-city's towers and the slim tower with its gold turret, the opera house's
-white shells rising to their points in two rows, the arch bridge with
-its two chords, the truss between them, its deck and a granite pylon at
-each end), Brisbane (the steel bridge over the river, its top chord high
-over each pier and low over the middle of the span, the deck through its
-trusses, the city's towers behind, palms), Chicago (from the lake shore:
-a wall of towers; the black tower of bundled tubes stepping in to its two
-antennas, the silver tower stepping in to its spire, the white slab in
-stripes, the black tower that tapers with its crossed braces and two
-masts), Boston (brick row houses, the cable bridge's forked towers and
-spires with the deck between their legs, the clock tower, the slim glass
-slab, the boxy tower with its mast), Denver (the Front Range as
-one wall, its highest massif behind the capitol's gold dome and the
-flat-topped peak to the north; downtown's tower with the curved top,
-the tallest slab and the glass tower with the slanted top, above the
-park's trees) and Singapore (the garden's tree-like towers with the
-walkway between two of them, the three towers with the long pale deck
-across their tops reaching past the last one, the wheel). Where mountains stand close behind a city
-(Denver, Zurich) they are one continuous range, never single peaks, with
-their faces lit and in shade and snow under the crest; a lone volcano
-far off (Tokyo's, Seattle's) is one cone, nothing in front of it but the
-roofs at its foot. Mountains are drawn in the city's mid layer and the city in
-front of them in the far layer's pale tones (`sky_cities.ORDER`), so
-they stand out from a pale sky; Los Angeles draws its hills in the near
-layer's green, at the very back. Home shows the land down to about row
-21 and fades it from about row 12, so what makes a city stands in rows
-1 to 16. A white landmark is drawn with its shaded side and its dark
-details (the door layer's two tones), since white alone barely shows on
-a pale sky. A
-window drawn on a landmark shows on it (a clock face, a tower's lights
-at night). Each file's root says
-what the server needs: `data-look="city"` (coloured as a city),
-`data-group="Cities"` (Settings lists it under Cities, by name),
-`data-at` and `data-km` (where Match my place picks it), and
-`data-snow`. Each is 6 to 19 KB (2 to 5 KB gzipped), fetched only while
-it is shown.
-
-On a window 1200 px and wider the land repeats, each nearer copy
-mirrored (The app's side). A city's landmarks stand in the middle of its
-art (columns 200 to 440) and its edges hold only what reads the same
-mirrored: the range, low buildings, trees, water. The landmark layers
-(`house`, `gold`, `door` and `smoke`, and `far-mark`, `mid-mark` and
-`cap-mark`, a named shape in a land layer's own colours, such as a
-volcano) stand in the middle copy alone:
-the other copies keep those layers' outer columns only (the `sky-edge`
-mask in `app.js`) and hide a window that lies on a landmark (`sky-pane`),
-so past about 2,000 px of Home's width no landmark shows backwards or
-twice. The other layers (the range, the skyline, water, trees and the
-skyline's windows) repeat whole.
-
-**Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
-Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
-or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
-step in `sky.tile`). The words stay the service's: "Snow all night" is
-still said. `webui/sky.css` colours
-each layer by its role (far, cap, sea, mid, near, tree, house, gold,
-door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint (a landmark's
-less in the dark theme, so it stands above the night sky),
-gray under a gray sky, lying snow when it snows. The light theme follows
-the hour; the dark theme is always evening, its day a dusk-toned sky with
-the sun low and dim, its night the night. The low clouds drift and snow
-sinks over the land, a cell at a time and slowly, never near the words;
-nothing moves while Home is off screen, with Still scenery, or with
-reduced motion. The page only stacks the layers and places the words; a
-screen reader hears the one sentence.
+**The app's side.** `foreLine` in `app.js` draws the bot's `line` as one
+quiet line (13 px, the muted colour), the first thing in Today's pane
+above the count line, and the first thing in a project's Today above its
+name; with `ask` it is a button a finger high that holds the line's words
+and "Where am I?". With no line and no ask, or with `sky` null, nothing is
+drawn and no room is kept. A long line wraps inside the pane. The page
+holds no picture, no stylesheet and no file for the sky.
 
 ### One list
 
@@ -2805,8 +2663,9 @@ of tabs) is gone; what each held lives on Home or in the conversation
 sessions and the store are as they were, and only the app draws them
 differently.
 
-**The screen.** Chat opens first. On desktop, the sky and the date sit
-above chat on the left, and Today is a slim column on the right: its one
+**The screen.** Chat opens first, with nothing above the conversation.
+On desktop Today is a slim column on the right: the forecast line where
+weather is on, the count line, then its one
 list, a row a card that waits for a tap among the rest in the ranking's
 order ("A card waits for your tap"), then the parts folded to a line
 each (Home, The app).
@@ -2848,8 +2707,7 @@ line and no tray. Turned upright, Today goes back into the tray.
 
 **A short screen.** A phone on its side below 760 px (the folded phone
 closed, in landscape) uses the Today tray and its line, so chat keeps
-the width.
-Under 480 px tall, the sky gives the conversation more room. With the
+the width. With the
 keyboard up, the chat composer sits at the foot of the visible viewport
 and the chat header fits on one row. The Today tray and dialogs fit in
 the space the keyboard leaves. Below 560 px, a topic's Claude and Done

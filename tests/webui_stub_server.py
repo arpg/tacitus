@@ -123,7 +123,7 @@ serves Home: GET /api/home records each ask's time zone and device in
 `home_gets`; the Settings page `home` reads `home_settings` and records
 each change in `home_posts`, and the page `week` (This week) answers
 `week`. `set_home` changes Home and sends a `home` event, as the
-bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
+bot's tick does. Beside Home, GET /api/settings/sky answers the weather
 settings (`sky`, SKY unless a test gives its own; False: a bot without
 them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
 seconds later). With `transcripts` ({"folders": [{"path", "problem"}],
@@ -356,12 +356,9 @@ ROOM_COLORS = (
     "#004D80", "#006C65", "#017100", "#F27200", "#B51800", "#970E53",
     "#FFFFFF", "#D6D5D5", "#929292", "#5E5E5E", "#000000")
 BASE = "/chat"
-# The sky's settings as a bot with Home and no place saved answers them (sky.page).
-SKY = {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "follow": True, "following": "",
-       "matched": "Matched to your place: City.", "place": None,
-       "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
-                     {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}],
-       "note": "Until you save your place, the sky is the one near Denver, with no weather."}
+# The weather settings as a bot with Home and no place saved answers them (sky.page).
+SKY = {"weather": True, "temp": "F", "wind": "mph", "follow": True, "following": "", "place": None,
+       "note": "No forecast until you save your home place, or your phone says where it is."}
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json",
@@ -546,7 +543,7 @@ class Stub:
         self.tap_presses: list[tuple] = []  # Home's hooks.tap: (item info, "times" or "invite")
         self.roomed: set = set()  # the projects with a room, as the room registry holds them
         self.room_presses: list[str] = []  # Home's hooks.room: the project ids
-        # The sky's part of Home's Settings page (/api/settings/sky): beside
+        # Weather's part of Home's Settings page (/api/settings/sky): beside
         # Home, as the bot registers it (`sky` False: a bot without it), each
         # change in `sky_posts`; the tile's "Where am I?" (POST
         # /api/home/here) in `heres`.
@@ -2220,9 +2217,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             s.sky_posts.append(body)
             time.sleep(s.sky_delay)
-            ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh"),
-                  "scenery": ("match", *(c["id"] for c in s.sky.get("sceneries", []))), "still": (True, False),
-                  "follow": (True, False)}
+            ok = {"weather": (True, False), "temp": ("F", "C"), "wind": ("mph", "kmh"), "follow": (True, False)}
             for k, v in body.items():
                 if k == "place" and isinstance(v, dict):
                     try:
@@ -2230,12 +2225,10 @@ class Handler(BaseHTTPRequestHandler):
                         s.sky["note"] = ""
                     except (KeyError, TypeError, ValueError):
                         return self._json(400, {"error": "Latitude and longitude are numbers, like 40.01 and -105.27."})
-                elif (v is True or v is False) == (k in ("still", "follow")) and v in ok.get(k, ()):
+                elif (v is True or v is False) == (k in ("weather", "follow")) and v in ok.get(k, ()):
                     s.sky[k] = v
-                    if k == "scenery":  # the matched land shows only with Match my place
-                        s.sky["matched"] = "Matched to your place: City." if v == "match" else ""
                 else:
-                    return self._json(400, {"error": f"The sky has no setting named {k!r}."})
+                    return self._json(400, {"error": f"Weather has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
         if parts == ["settings", "closed"] and s.unasked is not None:
             body = json.loads(self._body() or b"{}")
@@ -2462,7 +2455,7 @@ class Handler(BaseHTTPRequestHandler):
             doc.update(name=brand["product"], short_name=brand["product"])
             return self._send(200, json.dumps(doc).encode(), "application/manifest+json")
         path = (WEBUI / name).resolve()
-        if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
+        if path.parent != WEBUI or not path.is_file():  # the app's files
             return self._json(404, {"error": "not found"})
         down = self.stub.files_down.get(path.name)
         if isinstance(down, list):

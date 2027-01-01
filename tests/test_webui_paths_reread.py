@@ -99,7 +99,7 @@ def test_a_save_while_the_page_is_read_again_keeps_its_word(away_settings):
     from playwright.sync_api import expect
     page, move = away_settings
     page.evaluate("settingsPage('home')")
-    expect(page.locator("#sky-matched")).to_have_text("Read 1")
+    expect(page.locator("#sky-following")).to_have_text("Read 1")
     page.evaluate("__hold = true")
     move()
     page.evaluate("""() => { const reads = call;
@@ -107,7 +107,7 @@ def test_a_save_while_the_page_is_read_again_keeps_its_word(away_settings):
     page.click("#sky-save")
     expect(page.locator("#sky-note")).to_have_text("Not saved: a made-up failure")
     page.evaluate("__hold = false")
-    expect(page.locator("#sky-matched")).to_have_text("Read 2")
+    expect(page.locator("#sky-following")).to_have_text("Read 2")
     expect(page.locator("#sky-note")).to_have_text("Not saved: a made-up failure")
 
 
@@ -123,4 +123,4 @@ def test_a_place_typed_while_the_page_is_read_again_wins_over_the_answer(away_se
     page.evaluate("() => { document.activeElement.blur(); __hold = false; }")
     wait_for(lambda: page.evaluate("__drawn"), equals=2)
     expect(page.locator("#sky-name")).to_have_value("Typed place")
-    expect(page.locator("#sky-matched")).to_have_text("Read 2")
+    expect(page.locator("#sky-following")).to_have_text("Read 2")
