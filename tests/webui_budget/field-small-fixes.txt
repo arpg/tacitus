@@ -1,0 +1,2 @@
++2  on a phone a conversation's row, a row of Today, Find and Projects, an unpicked colour and a Recent button show the pressed ground under a finger
++10  the on-screen Back of a conversation and of an item goes back in history when the entry behind is the place it leads to: each entry the app makes keeps the address it left

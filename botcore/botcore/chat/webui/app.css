@@ -217,6 +217,8 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .icon:active, .btn:not(.primary):active { background: var(--hover); }
 .btn:active { transform: scale(.98); }
 .btn.primary:active { filter: brightness(.92); }
+:is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #chips .chip:not(.on):active, #recent .rc:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
+.trow:active:not(:has(:is(.card, button):active)) .rline { border-color: var(--border-strong); } /* on the page's own ground that tint is faint: the line's edge too */
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .t-heads { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
 #talk-name { overflow: hidden; font-size: 16px; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
@@ -449,10 +451,10 @@ th { background: var(--code-bg); font-weight: 600; }
 .card-fields dt { color: var(--muted); font-size: 13px; font-weight: 500; }
 .card-fields dt::after { content: ":"; }
 .card-fields dd { margin: 0; min-width: 0; }
-.card-fields code.inert { background: none; padding: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-fields code.inert { background: none; padding: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; } /* a field's value and the body: the app's own typeface */
 .card-line { margin: 4px 0; }
 .card-label { margin-top: 12px; font-weight: 600; color: var(--muted); font-size: 13px; }
-.card-body { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.card-body { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; font: inherit; }
 .card-quoted { margin: 8px 0; }
 .card-quoted summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

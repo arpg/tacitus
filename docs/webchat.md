@@ -2059,7 +2059,10 @@ nothing showed on the right and the item did not leave the list.
 - **Back.** Back in the thread's header, Escape, and the browser's Back
   return the chat pane to the conversation's list as it was; a row tapped
   while another item is open replaces it in the history, so Back goes to
-  the list. A link to an item (`#/item/<ref>`, a card's pointer, a push)
+  the list. Back and Escape leave history as the browser's Back does when
+  the entry behind is the place the item was opened from (Home beside
+  the conversation, Back goes back), so the browser's Back never opens the
+  item again. A link to an item (`#/item/<ref>`, a card's pointer, a push)
   opens it this way; a fresh page opens the conversation under it.
 - **A phone.** Below 900 px the action list is in the Today tray.
   Selecting an item opens its thread full-screen. Back restores the tray
@@ -3045,6 +3048,18 @@ pointer, Find) opens it under Everything from Everything and under the
 project from the project; a fresh page opens it under Everything. Each
 history entry keeps the colour it showed (`history.state`), so Back,
 forward and a reload show it again.
+
+**Back goes back.** An entry the app makes also keeps the address it left
+(`from` in `history.state`, `goTo`). The row back of a conversation and
+Back of an item (`goBack`) go back in history when that address is the
+place they lead to. The phone's own Back after them then goes on to the
+place before, never into what was just left, and a second tap before the
+page moves takes no second step. With no such entry behind (a link on a
+fresh page, a notification, a link from another conversation) they move on
+to the place, as a link does. Either way the list is where it was left,
+and the composer is the place's at once, before the page moves, so words
+typed right after Back are its draft and Send posts them there
+(`S.leaving`, `target`).
 
 **Sessions follow threads, as before.** The bot's side is unchanged. In
 the EA channel each thread is its own session (`chat_sessions`, default
@@ -4316,8 +4331,10 @@ event does in every other open app.
 Rendering: the markdown subset above, escaped first; reaction chips
 after the message, one per emoji with its count, the bot's marks and the
 owner's own together, the owner's highlighted; cards as a bordered block with title, fields
-(label: value), the body in a scrollable monospace block, the quoted
-thread collapsed under a toggle, buttons for actions (the primary one
+(label: value), the body in a scrollable block, the quoted
+thread collapsed under a toggle (a field's value, the body and the quoted
+mail in the app's own typeface at the size of its text: a draft reads as a
+letter, and only code is monospace), buttons for actions (the primary one
 emphasised, cancel plain) and a dropdown per select; a `status` card
 shows its final line and no buttons. Files render as a link with the
 name and size, images inline.
@@ -4535,9 +4552,19 @@ rows under a heading per kind (Places, To-dos, People, Conversations,
 Messages), five of each; a chip shows that kind alone, up to 30. A to-do
 carries its state (Open, Waiting, Closed). The bot is asked 150 ms after
 typing stops, and the places show at once. With nothing typed the box
-lists the places and the conversations the app holds. The arrows move, Enter or a click opens the row, Escape or Close
+lists the places and the conversations the app holds, those of Recent
+first and in Recent's order once the app has read it (`recents`),
+whatever list it read first. The arrows move, Enter or a click opens the row, Escape or Close
 ends it; opened again, the box holds the words of the last look,
 selected. On a phone the box is the whole screen.
+
+A press shows. A touch screen has no hover, so what is under a finger
+answers while the finger is down: a button, an icon and a menu's row, and
+the things tapped most, which take the same pressed ground (`--hover`): a
+row of Today, of Find and of Projects, a colour that is not picked, a
+Recent button, and a conversation's row on its reply line, which shows
+its edge too since it lies on the page's own ground. Nothing changes at
+rest, and a press on a card or a button inside a row moves only that.
 
 The owner's own actions. On a message, "..." beside its time
 (with a mouse, on hover or focus) or a long press (500 ms, held still, on

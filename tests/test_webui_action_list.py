@@ -215,6 +215,33 @@ def test_back_escape_the_browsers_back_and_a_link_to_an_item(app):
     assert not errors, errors
 
 
+def test_on_a_phone_back_from_an_item_leaves_history_as_the_phones_own_back_does(app):
+    """Back from an item goes back in history to the place Today was
+    opened over, with Today open again; another item taken in its place
+    (Next, another row) is the same one entry. The phone's own Back then
+    goes on to the place before, never into the item just left."""
+    from playwright.sync_api import expect
+    page, stub, errors, _ = list_app(app, SIZES[1])
+    tray = page.locator("#today-tray")
+    page.get_by_role("button", name="Close Today").click()
+    page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()  # Chat's list, then a conversation
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
+    open_item(page, REF)  # Today over the conversation, then the item
+    page.evaluate("openItem('reply:response-r2')")  # another item in its place
+    expect(page.locator("#item .i-ctx[data-item='reply:response-r2']")).to_be_visible()
+    page.evaluate("$('item-back').click(); $('item-back').click()")  # two taps before the page moves
+    expect(tray).to_be_visible()
+    expect(page.locator("#item")).to_be_hidden()
+    page.keyboard.press("Escape")
+    expect(tray).to_be_hidden()
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")  # one step back: the conversation under Today
+    page.go_back()  # the phone's own Back
+    expect(page.locator("#to-channel")).to_be_hidden()  # Chat's list, not the item again
+    expect(page.locator("#item")).to_be_hidden()
+    expect(page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"]')).to_be_visible()
+    assert not errors, errors
+
+
 def test_a_note_while_another_item_is_open_keeps_each_items_words(app):
     """Words typed in one item's box stay with that item when another opens."""
     from playwright.sync_api import expect
