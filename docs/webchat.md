@@ -4634,7 +4634,14 @@ Installing on a phone. The manifest (`display: standalone`, `scope` and
 `start_url` `./`, so the base path with its slash, since the page links
 the manifest by relative path) names 192 and 512 icons and a maskable 512
 whose glyph keeps inside the 40% safe circle; `apple-touch-icon` is an
-opaque 180×180 PNG. The head carries the `apple-mobile-web-app-*` tags
+opaque 180×180 PNG. The mark is one drawing, `favicon.svg`: three shapes
+in a 512 box, which are a black ground, a cream capital T and an orange
+full stop. The T is one outline: as a bar and a stem that overlap, a
+browser draws a lighter tick above the stem. The four PNGs are that
+drawing at their sizes, black to the corners; the maskable one is the
+same picture, since the whole mark keeps inside the safe circle. The
+browser tab and the top bar show the SVG itself. The head carries the
+`apple-mobile-web-app-*` tags
 (status bar style `default`, so the clock stays readable in both themes),
 a `theme-color` per scheme matching the header (the ground), and a viewport with
 `viewport-fit=cover` and `interactive-widget=resizes-content`. The top
