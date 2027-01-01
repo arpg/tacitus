@@ -20,8 +20,9 @@ class, at every window size the app meets.
     an edge a person can see (a border that stands out from it, or a scrim
     behind it), its parts (a search field, filters, a list) do not
     overlap, and one that covers most of a pane dims the rest of it;
-  - chip: exactly one project colour at the top looks picked, and it is
-    in view.
+  - place: the top row's control is whole inside its row with room for a
+    word of its name, a picked project's colour shows under the row, and
+    the open Projects menu marks the row the control names.
 
 `SIZES` is the grid: the computer's windows, the phones' screens (the
 owner's foldable among them) and the keyboard-up sizes of the short-screen
@@ -55,7 +56,7 @@ AREAS = {"windows": [(1187, 857, 0), (1440, 900, 0)], "short windows": [(1024, 7
          "phones": [(w, h, 0) for w, h in PHONES], "keyboard": list(KEYBOARD)}
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
 
-LONG_PROJECT = "A project whose name runs on well past what any chip at the top can hold"
+LONG_PROJECT = "A project whose name runs on well past what the control at the top can hold"
 LONG_TITLE = ("Plan the spring review with every session, room, speaker and coffee break written out on one "
               "long line so the header has to cut it somewhere")
 LONG_ASK = "Summarise the field notes"
@@ -240,7 +241,7 @@ def states(page, stub, size):
 
     def hovered():
         main_talk()
-        page.hover("#channel-list .chip.room >> nth=0")
+        page.hover("#all-rooms")
 
     def main_talk():
         go(page, f"#/{W.MAIN}")
@@ -301,8 +302,8 @@ def states(page, stub, size):
         page.wait_for_selector("#explorer[open] .ex-row")
 
     def colour():
-        main_talk()
-        page.locator("#channel-list .chip.room >> nth=0").click(button="right")
+        more()
+        page.click("#explorer .ex-row.room .ex-menu >> nth=0")
         page.wait_for_selector("#room-menu[open] .swatches")
 
     def to_read():
@@ -375,7 +376,7 @@ def states(page, stub, size):
               ("settings: transcripts", settings("transcripts")), ("find", find),
               ("an item's thread", item), ("an item's thread halfway", item_half), ("the parts under the list unfolded", folds_open)]
     if hover:
-        states += [("a colour hovered", hovered), ("message options", strip)]
+        states += [("the control hovered", hovered), ("message options", strip)]
     states.append(("the move offer", offer))  # last: its topic becomes the newest
     return states
 
@@ -591,19 +592,22 @@ RULES = r"""() => {
     }
   }
 
-  // The colours at the top: exactly one looks picked, and it is in view.
-  const row = document.getElementById('channel-list');
-  const rowAt = row && cut(R(row), VW), rowHit = rowAt && !none(rowAt) && document.elementFromPoint((rowAt.l + rowAt.r) / 2, (rowAt.t + rowAt.b) / 2);
-  if (row && seen(row) && rowHit && row.contains(rowHit) || rowHit === row) { // the row as a person sees it, not under a dialog
-    const base = under(row);
-    const chips = [...row.querySelectorAll('.chip')].filter((c) => !none(R(c)));
-    const picked = chips.filter((c) => { const f = fill(c), sh = cs(c).boxShadow;
-      return (f[3] > 0.05 && contrast(f, base) >= 1.04) || /inset/.test(sh); });
-    if (picked.length !== 1) say('chip', `${picked.length} colours look picked: ${picked.map(label).join(', ') || 'none'}`);
-    const on = row.querySelector('.chip.on, .chip[aria-current="true"]');
-    if (on && !picked.includes(on)) say('chip', `the picked colour ${label(on)} does not look picked`);
-    if (on) { const a = R(on), ir = cut(inner(row), VW);
-      if (a.l < ir.l - 1 || a.r > ir.r + 1) say('chip', `the picked colour ${label(on)} is out of view`); }
+  // The top row's control: whole inside its row and the screen, its name with room for a word; a picked project's
+  // colour under the row; in the open Projects menu at most one row is marked, and it is the one the control names.
+  const ctl = document.getElementById('all-rooms'), bar = document.getElementById('channels'), name = document.getElementById('talk-name');
+  const ctlAt = ctl && cut(R(ctl), VW), ctlHit = ctlAt && !none(ctlAt) && document.elementFromPoint((ctlAt.l + ctlAt.r) / 2, (ctlAt.t + ctlAt.b) / 2);
+  if (ctl && seen(ctl) && ctlHit && ctl.contains(ctlHit)) { // the control as a person sees it, not under a dialog
+    const c = R(ctl), b = R(bar);
+    if (c.l < b.l - 1 || c.r > b.r + 1 || c.t < b.t - 1 || c.b > b.b + 1 || c.r > VW.r + 1) say('place', `${label(ctl)} is not whole inside the top row`);
+    if (name.clientWidth < 40) say('place', `the control's name is ${name.clientWidth}px wide`);
+    if (document.body.classList.contains('lensed') && !/inset/.test(cs(bar).boxShadow)) say('place', 'a project is picked and the top row has no line in its colour');
+  }
+  const menu = document.getElementById('explorer');
+  if (menu && menu.open && name) {
+    const titles = (sel) => [...menu.querySelectorAll(sel)].map((r) => r.querySelector('.f-title').firstChild.textContent);
+    const cur = titles('.ex-row[aria-current]');
+    if (cur.length > 1 || (cur.length === 1 && cur[0] !== name.textContent) || (!cur.length && titles('.ex-row').includes(name.textContent)))
+      say('place', `the menu marks ${JSON.stringify(cur)} while the control says "${name.textContent}"`);
   }
   return [...out];
 }"""

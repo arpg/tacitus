@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, key_of, open_thread, stub_factory, to_channel,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, key_of, open_thread, pick, stub_factory, to_channel,
     wait_for,
 )
 from plain_words import JARGON  # noqa: E402
@@ -203,11 +203,11 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     wait_for(lambda: page.input_value("#text"), equals="")
     expect(row_line(page, "Draft a reply").locator(".t-draft")).to_be_visible()
     page.fill("#text", "a new one")
-    page.locator("#channel-list .chip.room").first.click()
+    pick(page, "Example project")
     expect(page.locator("#talk-name")).to_have_text("Example project")
     wait_for(lambda: page.input_value("#text"), equals="")
-    page.locator("#channel-list .chip").first.click()
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    pick(page)
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     wait_for(lambda: page.input_value("#text"), equals="a new one")  # Everything opens its channel, its box's draft back
     go(page, "Draft a reply")
     wait_for(lambda: page.input_value("#text"), equals="half a reply")

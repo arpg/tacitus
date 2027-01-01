@@ -65,9 +65,9 @@ def offer_app(app, size):
     return page, stub, errors
 
 
-def rooms_list(page, size):
-    """The projects' colours in the top bar (the ones that fit its line)."""
-    return page.locator("#channel-list .chip.room .c-name")
+def has_room(page, name):
+    """Once the page holds a project room of that name: the Projects menu lists it."""
+    wait_for(lambda: page.evaluate("(n) => S.channels.some((c) => projectRoom(c) && !c.archived && channelName(c) === n)", name))
 
 
 @pytest.mark.parametrize("size", list(SIZES))
@@ -113,16 +113,14 @@ def test_open_a_room_opens_it_once_and_the_offer_goes(app, size):
     wait_for(lambda: stub.room_presses, equals=["harbor-survey"])
     expect(block.locator(".h-said")).to_have_text(OPENED)               # its line alone
     expect(block.locator("[data-part='row'] .btn")).to_have_count(0)
-    names = rooms_list(page, size)
-    expect(names.filter(has_text="harbor-survey")).to_have_count(1)
-    expect(names.filter(has_text="harbor-survey")).to_be_visible()
+    has_room(page, "harbor-survey")
     page.reload()
     open_today(page)
     expect(page.locator(LONG)).to_be_visible()                          # Home drawn again, the other offer kept
     expect(page.locator(OFFER)).to_have_count(0)
     if size == "phone":
         page.locator("#today-close").click()
-    page.click("#all-rooms")  # after a reload a project with no message yet is in the explorer, if not on the bar
+    page.click("#all-rooms")  # after a reload the project is in the Projects menu
     expect(page.locator("#explorer .ex-row", has_text="harbor-survey")).to_have_count(1)
     page.keyboard.press("Escape")
     settled(page)

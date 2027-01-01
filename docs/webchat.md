@@ -663,7 +663,8 @@ and only the owner's own copy of the app shows the row.
 
 ## Muted channels
 
-A new message in a muted channel shows no dot in the top bar. A
+A new message in a muted channel shows no dot on its row in the Projects
+menu, nor on the top row's control. A
 conversation there the owner worked in is in Recent like any other. Its
 threads count as they always do, and pushes are unchanged (Notifications): a reply in a
 conversation the owner wrote in still pushes. The flag is the store's
@@ -720,9 +721,9 @@ owner-private `chat.json` alone, so the resident's copy in
 - **The health room is no project.** `/api/channels` marks the health
   room (the web block's `notify.health`, when it is a room: never the EA
   channel, the DM, Scheduling or the digests) `diagnostic` in any mode,
-  and the app never lists it among the conversations: not a colour in the
-  top bar, not a row of Everything, not a place in the project
-  explorer or Find, and not in Recent. `/api/everything`, `/api/recent` and `/api/find` leave its
+  and the app never lists it among the conversations: not a row of the
+  Projects menu, not a row of Everything, not a place in Find, and not
+  in Recent. `/api/everything`, `/api/recent` and `/api/find` leave its
   threads out on the bot's side too. Debug mode means the owner can open
   it: with debug mode on the status sheet offers Open the health room,
   which opens its list; with it off the room is also `hidden`, and the
@@ -743,7 +744,7 @@ owner-private `chat.json` alone, so the resident's copy in
   its alerts.
 - **An install from before the switch** has no `diagnostics` key, so it
   reads off: its diagnostics stop with the update, and its health room
-  leaves the top bar with its history kept. Turning debug mode on shows the
+  leaves the Projects menu with its history kept. Turning debug mode on shows the
   room and its history again.
 - **`EA_DEBUG`** does not turn debug mode on. It sets the log level of one
   process (ea-config.json `log_level`), often for a short time while
@@ -1097,9 +1098,8 @@ room it is a history entry, as before, so no report is lost. On Slack
 nothing changes: there is no light, and the health webhook keeps every
 alert.
 
-**The app.** The light sits in the top bar: beside the name in the
-menu's column from 1000 px wide, in the list's bar below that, and in a
-conversation's bar on a phone only while something needs a look. Each
+**The app.** The light sits in the top row, between Find or ask and
+Settings, at every width. Each
 level has a shape as well as a colour (a ringed check, calm and a little
 faded; a triangle with a mark; a filled circle with a mark) and its
 words in the label ("Status: All good"). It carries the connection as
@@ -2175,9 +2175,9 @@ A person never reads card_text's cut marker ("[cut: N more characters]"):
 what sits beside a card (a project's name, a line on Home, a status line,
 a push) is cut on a word with an ellipsis (`card_text.short`), the app
 ends any line it cuts with an ellipsis, and a marker from a cut upstream
-reads as one. The marker stays in text a model reads. A project chip too
-long for its place shows its first words whole (its title the whole
-name). Under the item's head (its title and the reason the list gives
+reads as one. The marker stays in text a model reads. A project's name too
+long for the top row's control or its row in the Projects menu ends in
+an ellipsis. Under the item's head (its title and the reason the list gives
 beside it, `why`, which the opened item's head shows too, after its
 label and in place of the urgency word; an item with none keeps that
 word) the quick briefing leaves out what the head says
@@ -2509,7 +2509,7 @@ words, its cursor and the focus back, found by its message or item and its
 own name; an open day control keeps itself by place.
 
 A press on what a tap acts on (`PRESS.of` in `app.js`: a button, a link, a
-field, a row of Find, of the project explorer or of the conversations)
+field, a row of Find, of the Projects menu or of the conversations)
 holds what would draw it again: the answers of calls, the stream's events
 and the timers that draw a list, a card or an item wait until the click
 has run. The events are then taken in the order they came; the work an
@@ -2787,11 +2787,13 @@ each (Home, The app).
 
 **Names and the way back.** The window's title names the place on show,
 then the app: "Chat · Tacitus", "<project> · Tacitus", a thread's or an
-item's title. The main conversation's header says Chat, underlined as
-the tab on show; the top bar's name is the app's. From a project's list,
-a digest or another place, and from a thread whose way back goes to a
-project, a Chat link at the header's left goes to the main
-conversation. An item's Back names where it goes: Chat, or Today when a
+item's title. The top row's control names the list on show:
+Everything for the main conversation, a project's name with a square
+in its colour, or another place's own name (Scheduling, Mail digests,
+Action requests). From a project's list, a digest or another place,
+the control opens the Projects menu, whose first row, Everything, goes
+to the main conversation; so does Escape with a keyboard. An item's
+Back names where it goes: Chat, or Today when a
 phone opened it from the tray. Today uses 30% of the width, at least
 300 px (a row's title and its reason fit) and at most 400 px (it does
 not grow on a wide window); chat takes the rest. A phone on its side
@@ -2812,8 +2814,7 @@ with its close
 button, Escape, a tap outside, or a drag down. A row
 opens its item thread in chat. Back in that thread returns to Today at
 the previous scroll position. Closing the tray reveals the conversation
-and its unsent draft. The top bar's product name returns to chat.
-Links to Home and its briefings open Today.
+and its unsent draft. Links to Home and its briefings open Today.
 
 **The tray follows the finger** (`trayPull` in app.js). While a finger
 pulls the line up, the tray's top edge is under the finger and the dim
@@ -2850,46 +2851,41 @@ the space the keyboard leaves. Below 560 px, a topic's Claude and Done
 buttons return when the keyboard goes down. The project tag's list fits
 above the composer with its search field in view.
 
-**Projects are colours.** The top bar holds a few projects, never all
-of them (`renderChannels`): Everything first, then as many project chips
-as fit on one line, each whole, none scrolled. Which ones: the picked
-project always (its name shortened if the line is short), then one made
-while the app is open, then the pinned ones, then the ones where
-something waits on the owner (Home's items in the project), then
-the ones with a new message, then the most recently used. They show in name order, so
-a chip never moves under the pointer; the bar fits again when the window
-changes width. Each chip has a square in its colour, the number
-of what waits on the owner there, and a dot for a new message (One
-number). The
-picked colour is the only filled chip (a pointer over another changes
-its edge only), and a redraw keeps the focus on its chip. Projects, at
-the row's end, opens the project explorer (below) and says how many
-projects the bar leaves out in plain text ("Projects +4"). With no project at all (the reviewer and
-assistant modes, a new install) there is no row and no Projects: the
-top bar is the name, Find or ask, the light and Settings, and the
-conversation beside Home is the EA channel's. With one or two projects
-the bar holds their chips alone, and Projects shows only when the line
-cannot hold them or an archived project waits in the explorer. A
-chip picks the project: Home narrows to it and its own conversation goes
-beside Home; the top bar takes the project's colour under it. Everything
+**One top row.** The top bar is one row at every width
+(`renderChannels`, `talkHead`): the control at its left, then Find or
+ask, the light and Settings. The control is a button that names the
+list on show: Everything, or the picked project with a square in its
+colour, or another place's own name; in an open conversation it names
+the list Back opens. A caret follows the name, and one dot when there
+is a new message elsewhere (with a project picked: in Everything
+outside it; with Everything picked: in a conversation below the rows
+read). The dot carries no number (One number). Its label says it:
+"Project: Everything", "Project: Ocean sensors paper, new messages". A
+press, Enter or Space opens the Projects menu (below). With no project,
+none archived and no way to make one (the assistant mode with no room),
+and Everything on show, there is nothing to pick: the control says
+Everything, shows no caret and cannot be pressed. A project picked,
+Home narrows to it and its own conversation goes beside Home; the top
+row takes the project's colour under it. Everything
 is the default and lists the threads of every conversation (Everything,
 below). Picked, a project's Home is its name in its colour, what is left
 for the owner in it, what waits for later and what got done in it today;
-anything overdue elsewhere shows under every colour, in a list of its own
+anything overdue elsewhere shows under every project, in a list of its own
 (Overdue elsewhere) under the project's, and a line says how many things
-wait outside the project, with Show everything. The Everything chip
-counts them too, in grey, so a colour never hides work. One rule says
+wait outside the project, with Show everything, so a project never
+hides work. One rule says
 what waits in a project (`waitingIn`: Home's items whose project is the
-room's, `inLens`), so the counts agree: the project's list on its Home, its
-chip and its row in the explorer count the same items, and the Everything
-chip and the line count the rest (`waitingOut`). A project room shows its
+room's, `inLens`), so the counts agree: the project's list on its Home
+and its row in the Projects menu count the same items, the menu's
+Everything row counts all of them, and the project's Home line counts
+the rest (`waitingOut`). A project room shows its
 project's name (the store's, "Ocean sensors paper") wherever the app
-names it: its chip, the conversation's header, the box ("Message
-<project>"), the tag's list, the move offer, the explorer and Find, which finds
+names it: the control, the box ("Message
+<project>"), the tag's list, the move offer, the Projects menu and Find, which finds
 it by either name; a room with no project shows its own name with no
-`ea-`. A rename in its menu is the project's rename too (the bot's
-`project_rename`), so the chip takes the typed name at once, and a new
-room's chip takes its project's name once the bot has bound it (the app
+`ea-`. A rename in its options is the project's rename too (the bot's
+`project_rename`), so the control and the menu take the typed name at once, and a new
+room takes its project's name once the bot has bound it (the app
 reads the channels again 3 and 15 seconds after the room's `channel`
 event, which carries no project). A request and a conversation in a room
 carry that project's name as their `project` too. An item is a project's when its
@@ -2899,31 +2895,42 @@ carry that project's name as their `project` too. An item is a project's when it
 in the registry and named the same in the owner's record) or the room's
 own name, or when it is one of the room's own topics. Home's items carry
 the project their row or mail thread is filed under
-(`home_screen._filed`, as a request's block reads it). The explorer lists
-every project, open and archived, with New project; a right-click on a
-colour opens its menu, and so does a long press (600 ms, held still) on a
-touch screen: the grid of colours, Rename, Mute, Archive after one
-question, and Bring back for an archived one (`PATCH` and the archive
-routes, as before).
+(`home_screen._filed`, as a request's block reads it). The Projects menu
+lists every project, open and archived, with New project; the ⋯ on a
+project's row opens its options: the grid of colours, Rename, Mute,
+Archive after one question, and Bring back for an archived one (`PATCH`
+and the archive routes, as before). A colour has no menu of its own: a
+right-click or a long press opens nothing.
 
-**The project explorer** (`openExplorer`). Projects opens it: a
-popover on a computer (Find's shape, under the top bar), the whole screen
-on a phone. Its search field has the focus and narrows the rows by
-either name of a project. Filters by the store's status
+**The Projects menu** (`openExplorer`). The control opens it: the one
+modal dialog "Projects", a panel under the control from 601 px wide
+and a sheet docked at the foot on a phone, which a tap on the dim, a
+swipe down, Close or Escape closes; the focus then goes back to the
+control, also after a row's options or New project, which replace the
+menu. With a mouse or a keyboard its search field has the focus and
+narrows the rows by either name of a project; on a touch screen the
+focus is on Close, so no keyboard rises until the field is tapped.
+Filters by the store's status
 (`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
 room's `project` as `status`): Open (the default: not put away), Dormant, Closed
 (closed and completed) and Archived (the rooms put away), each with its
-count, a filter with none left out. A row per project: its colour, its
-name, what waits on the owner there, a dot for a new message, when it last
-moved, a pin (☆, ★ pinned) that keeps it on the bar (`PATCH
+count, a filter with none left out; with every project open there are
+no filters. The first row is Everything, with the number of all that
+waits on the owner and a dot for a new message in its list; it has no
+pin and no options. Then a row per project: its colour, its
+name, a dot for a new message (none for a muted one), when it last
+moved, the number of what waits on the owner there, a pin (☆, ★ pinned:
+"Pin <name> to the top of the list", "Unpin <name>"; `PATCH
 /api/channels/{id}` with `{"pinned"}`, kept on the room's row where its
-colour is, sent as a `channel` event) and its menu (⋯, the colour's
-menu). Waiting ones first, then the most recent; grouped by the store's
+colour is, sent as a `channel` event) and its options (⋯). The row of
+the list on show is marked (`aria-current`) and tinted with its colour,
+and the cursor starts on it. Pinned ones first, then waiting ones, then
+the most recent; grouped by the store's
 domain (`domain`) when the rows use more than one, the ones with none
-last as Other. A tap or Enter picks the project (Home narrows, the
-conversation switches) and closes the explorer; the arrows move; Escape
-closes. New project is at its foot. It holds what More held: every
-project's options through its menu, the archived ones, New project.
+last as Other, a pinned one first in its group. A tap or Enter picks the row (Home narrows, the
+conversation switches) and closes the menu; the arrows move; Escape
+closes. New project is at its foot. An open menu is drawn again when a
+project changes (a `channel` event), not at each new message.
 
 **A project's own conversation is its room.** The room (kind `room`) is
 the project's one conversation: its own long-lived session, its
@@ -2943,7 +2950,7 @@ the project (`_room_env`, `preprocessor/chatbot/turns.py`); the inbox scan lists
 the reply check reads a status claim back once. The new layout changes
 none of this. `#tmp-<id>` rooms (a mirrored session) are rooms too: they
 get a colour and a conversation like any project, archived rooms sit in
-the explorer's Archived, and a room's rename and colour are its menu's.
+the Projects menu's Archived, and a room's rename and colour are its options'.
 
 **Threads.** A conversation (the EA channel's, a project's room,
 Scheduling's, the digests') is a channel of threads, as Slack's. Its
@@ -2993,7 +3000,7 @@ thread's title share the row.
 
 **Everything.** With Everything picked, the conversation beside Home is
 one list of the threads of every conversation the owner has, so a thread
-he wrote in an hour ago in a project is there, under a chip whose name
+he wrote in an hour ago in a project is there, under a name that
 promises it. It holds the EA channel's threads and every room's that is
 not archived. A muted room's threads stay: a mute quiets a room's counts
 and its notices, not the owner's own conversations. Scheduling's threads
@@ -3024,8 +3031,8 @@ the row he left.
 
 A row opens its thread in place, with Everything still picked and Home
 not narrowed; the header names the thread's project in its colour, and a
-tap on it picks the project (the chip, Home and its list), as the chip
-would. The row back reads the assistant's name and goes to Everything's
+tap on it picks the project (the control, Home and its list), as its
+row in the Projects menu would. The row back reads the assistant's name and goes to Everything's
 list, where the row he opened is where it was on screen. The thread's box
 replies in it. Under Everything the box starts a thread in the EA channel
 ("Message <assistant>"), or in the tagged project ("Message <project>")
@@ -3123,13 +3130,13 @@ puts the files in its box.
 |---|---|
 | Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread in chat, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
-| Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
+| Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a project's options use. |
 | Recent | The conversation's rows, the newest by the box; the ones the owner worked in are one tap away in Recent, above the box. |
 | Ask Tacitus | The conversation beside Home. |
 | Needs you | Home's Answer needed items (one list); its Older shelf is Still open at Home's foot, where Done with the N conversations (two or more) marks each one done after one question, as the shelf's Done for all did. |
-| Rooms, Archived | The colours that fit the top bar, and Projects (the explorer) for all of them. |
-| New message, New room | The conversation's box starts a thread; New project in the explorer and in the tag's list. |
-| Mark all as read | Gone: Home is the one list of what needs the owner, and the bar counts what is new. |
+| Rooms, Archived | The Projects menu, which the top row's control opens: every project, and the archived ones under Archived. |
+| New message, New room | The conversation's box starts a thread; New project in the Projects menu and in the tag's list. |
+| Mark all as read | Gone: Home is the one list of what needs the owner, and a dot marks what is new. |
 | The menu's width, the phone's tab bar | Gone. |
 | The install line at the menu's foot | The top of Home; Settings has its row too. |
 | Powered by | The foot of the Settings menu. |
@@ -3178,7 +3185,7 @@ nothing under it. The tag's list
 stays under the header, or covers the whole dimmed header when the
 keyboard leaves too little room, never half of it.
 
-A dialog (More, a colour's menu, To read's menu, Settings, Find or ask,
+A dialog (Projects, a project's options, To read's menu, Settings, Find or ask,
 New project, Add a device, a card's form) closes with a press on its
 dimmed backdrop that starts there, and with Escape (a Settings page goes
 back to its menu first). One where words were typed (a rename, a card's
@@ -3352,7 +3359,7 @@ same checks as the composer's upload (10 files, 50 MB, 10 MB away from
 home). The conversation it starts opens beside Home, and the receipts come
 there as the stream brings them: a card of kind `file_filed` or
 `file_ask`, whose buttons and menu are ordinary card actions, or a plain
-message. With a project's colour picked the files go to that project's
+message. With a project picked the files go to that project's
 conversation as an upload instead. The stub server answers the route the
 same way (`intake`; a name with `ask` in it gets the question, a `.bin`
 file the plain line).
@@ -3368,21 +3375,23 @@ thing too (One orange, below).
   number, "(6)" (`waitingAll`). A `home` event reads Home again behind
   other windows too, so the title keeps up there, and the page reads it
   again when it comes back into view.
-- **A project.** Its chip and its row in the explorer show what waits
-  there (`waitingIn`). With a project picked, the Everything chip shows in
-  grey what waits outside it (`waitingOut`).
+- **A project.** Its row in the Projects menu shows what waits there
+  (`waitingIn`), and the menu's Everything row shows all that waits.
+  With a project picked, its Home says in words how many things wait
+  outside it (`waitingOut`). The top row's control carries no number.
 - **A new message is a small quiet dot, never a number**, and a screen
-  reader reads it as "new messages": on a chip, an explorer row, a Recent
+  reader reads it as "new messages": on the top row's control (something
+  new elsewhere), a row of the Projects menu, a Recent
   button, a digest under To read, and on the way back from an open
   conversation when another one in that list has something new (`newIn`). A
-  muted place shows none in the top bar.
+  muted place shows none.
 - **What is new below the rows read** puts the dot on Show earlier, which
-  leads to it, and on the Everything chip (`earlierNew`). A Scheduling
+  leads to it, and on the top row's control (`earlierNew`). A Scheduling
   thread that does not wait on the owner is not in Everything's list, so it
   puts no dot there.
 - **A thread's own line says it in words**, "3 new", with no badge.
 - **With Home off there is no Today.** The title counts the requests that
-  wait for a tap (the DM's `waiting`), and the chips carry dots only.
+  wait for a tap (the DM's `waiting`), and the menu's rows carry dots only.
 
 ## One orange
 
@@ -3409,15 +3418,15 @@ them and holds each pair to its contrast.
 - the one button that sends or creates on a card with the lock (Action
   requests): Send, Create, Publish. The welcome's sample card shows both.
 
-Everything else that was the accent is the ink: a link (underlined), a
-tab, Back, the focus ring, what is picked, a switch, a mention, a reply
+Everything else that was the accent is the ink: a link (underlined),
+Back, the focus ring, what is picked, a switch, a mention, a reply
 count, a new message's dot, the composer's Send, and every other main
 button (Save, Install, Update, Draft, Next), which is filled with the ink.
 A warning that does not wait on the owner is the ink with its word or its
 shape. Red is for a step that deletes (Archive, Delete, Remove) and for
 what failed (an error line, the light's red disc). A project's colour is
-data and stays: its square, the tint and ring of its picked chip, the
-line under the bar. No rule blends two of these into another colour, and
+data and stays: its square, the tint of its picked row in the Projects
+menu, the line under the top row. No rule blends two of these into another colour, and
 a field's hint is the grey, never the browser's own. Under a mouse or a
 finger a filled button lets a tenth of the ground through, so the near
 black of the light theme answers as the cream of the dark one does.
@@ -4323,8 +4332,9 @@ No framework, no build step, no CDN; everything under `webui/`. The
 service worker serves only files the bot signed (`sw.js` loads its code
 from `bundle.js`; Code integrity, below).
 
-Layout: Home with the one conversation beside it, under a top bar with
-the projects' colours (Home beside the conversation, above). A
+Layout: Home with the one conversation beside it, under one top row
+whose control names the list on show and opens the Projects menu (Home
+beside the conversation, above). A
 number in a badge, and in the page's title, is what waits on the owner; a
 new message is a dot, or words on its thread's line (One number). A top-level message starts a thread; replying stays in it.
 
@@ -4340,13 +4350,15 @@ words; a literal that is code (one lower-case word: an id, a class, a
 key, a route, an event name) or on its short `NOT_SHOWN` list is
 skipped. Text the bot sends (messages, cards, its error answers, the
 Settings rows) is the bot's. The app names the fixed channels by kind,
-not by the bot's names, where it shows one (the conversation's header and
-its row back): the assistant's own name (`main`), "Action
+not by the bot's names, where it shows one (the top row's control and
+the row back): "Everything" (`main`; the box and the messages say the
+assistant's own name), "Action
 requests" (`dm`), "Scheduling" (`sched`) and "Mail digests" (`digest`),
 and the rooms each by its name without the `ea-` prefix. The links keep
 the channel id. The box of a conversation says "Message <the assistant>"
 in the EA channel, "Message <name>" in a room and "Reply" elsewhere. The
-top bar is "Top" to a screen reader and its colours "Projects".
+top bar is "Top" to a screen reader, its control "Project: <name>"
+and the menu it opens "Projects".
 
 Each room has a color (the channel row's `color`): a new room gets one
 of the first 24 of the grid (`web_frontend.ROOM_COLORS`) at random, and a
@@ -4358,8 +4370,8 @@ takes one of `ROOM_COLORS` alone, and closes the menu). Rename puts the
 name in a field with Cancel and Save; Save sends it with the bot's `ea-`
 mark kept when the old name had it, and a refusal ("Another room has
 that name.") stays under the field. Archive asks once: "Archive <name>?
-Its conversations stay, and More lists it under Archived." with Cancel
-and Archive. The answer's row redraws the colours at once; the `channel`
+Its conversations stay, and Projects lists it under Archived." with Cancel
+and Archive. The answer's row redraws the control and the menu at once; the `channel`
 event does in every other open app.
 
 Rendering: the markdown subset above, escaped first; reaction chips
@@ -4559,11 +4571,11 @@ assistant, with three examples to tap), "Nothing goes out without you"
 (a draft or a meeting waits with a Send or Create button, on Home and in
 the conversation, and nothing is sent until the owner taps it) and "Home
 and your projects" (Home lists what waits, with the conversation beside
-it, and a colour shows one project). Next, a swipe or an arrow key
+it, and the name at the top left picks one project). Next, a swipe or an arrow key
 moves; Skip, Done or Escape closes it, and closing it is what is kept.
 An example puts its words in the conversation's box with its name
 selected, so typing replaces it; it sends nothing. A new install's empty
-conversation shows what to type and three asks to start from. New project (in More and in
+conversation shows what to type and three asks to start from. New project (in the Projects menu and in
 the tag's list, shown only in a mode with rooms) asks what the project is
 called, says in one line what a project is for, refuses an empty name
 where it is typed, and posts `open a room for <name>` as the owner in a
@@ -4633,7 +4645,7 @@ full stop. The T is one outline: as a bar and a stem that overlap, a
 browser draws a lighter tick above the stem. The four PNGs are that
 drawing at their sizes, black to the corners; the maskable one is the
 same picture, since the whole mark keeps inside the safe circle. The
-browser tab and the top bar show the SVG itself. The head carries the
+browser tab, the welcome's first line and the Sign in heading show the SVG itself. The head carries the
 `apple-mobile-web-app-*` tags
 (status bar style `default`, so the clock stays readable in both themes),
 a `theme-color` per scheme matching the header (the ground), and a viewport with

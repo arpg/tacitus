@@ -18,7 +18,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
-from webui_browser import _request, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import _request, app, browser, settled, pick, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 PHONE = {"viewport": {"width": 382, "height": 678}, "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}}
 
@@ -88,7 +88,7 @@ def test_back_in_a_conversation_leaves_history_as_the_phones_own_back_does(app):
     import webui_stub_server as W
     page, stub, errors = app(**PHONE)
     _talk(page)
-    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    pick(page, "Example project")
     expect(page.locator("#talk-name")).to_have_text("Example project")
     room = page.evaluate("S.pick")
     page.evaluate("goTo(location.hash)")  # the address already on show makes no entry: this one keeps what it holds
@@ -99,7 +99,7 @@ def test_back_in_a_conversation_leaves_history_as_the_phones_own_back_does(app):
     expect(page.locator("#to-channel")).to_be_hidden()
     expect(page.locator("#talk-name")).to_have_text("Example project")  # one step back, not two
     page.go_back()  # the phone's own Back
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     expect(page.locator("#to-channel")).to_be_hidden()  # the list before, not the conversation again
     link = page.evaluate("([c, t]) => hashFor(c, t)", [W.MAIN, W.WEEKLY])
     base = page.url.split("#")[0]

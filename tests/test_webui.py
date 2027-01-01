@@ -331,13 +331,12 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
              ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("danger", "hover")]
     # The orange, as a word's ground and as a mark on the ground and the wash.
     text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
-    # The stickers (Needs you, Waiting, Working and Done), New topic, and the picked colour Everything.
-    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft"), ("panel", "text")]
+    # The stickers (Needs you, Waiting, Working and Done) and New topic.
+    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft")]
     for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
-                 "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
-                 "#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
+                 "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);"):
         assert rule in css, rule
     marks = [(a, s) for a in ("ok", "warn", "border-strong", "u-calm") for s in ("panel", "hover")]
     for theme, v in _theme_colours().items():
@@ -656,7 +655,7 @@ def test_the_teaching_copy_is_plain():
         assert not JARGON.search(text), text
     assert "room" not in _visible_text(welcome).lower()
     assert "Type what you want done, the way you would text an assistant." in welcome
-    assert ("A project gets a colour at the top and a conversation of its own, which keeps its people, mail and "
+    assert ("A project gets a colour and a conversation of its own, which keeps its people, mail and "
             "decisions together. Most people never need one on day one.") in room
     assert "`open a room for ${name}`" in teach  # the bot's own words for it (ea-chat-bot.py, _ROOM_VERB)
 
@@ -890,7 +889,7 @@ def test_the_settings_menu_is_in_the_top_bar():
     assert "$('notify-kinds').hidden = T.relay || !shown.notify;" in js
     assert "$('go-routing').hidden = T.relay || !shown.routing;" in js
     assert "disabled: !r.allowed.includes(v)" in js  # a floor locks a value
-    assert ".seg label, #chips .chip { min-height: 44px; }" in read("app.css")  # a finger's 44px
+    assert ".seg label { min-height: 44px; }" in read("app.css")  # a finger's 44px
 
 
 def test_the_relay_transport_takes_only_its_own_answers():

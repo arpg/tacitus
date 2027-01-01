@@ -52,12 +52,9 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     page.click("#welcome-skip")
     expect(page.locator("#welcome")).to_be_hidden()
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
-    expect(page.locator("a.brand")).to_have_attribute("href", "#/home")
-    expect(page.locator("a.brand span")).to_have_text("Marlow")
     expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
     expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")
-    expect(page.locator("#talk-name")).to_have_text("Chat")  # the place, not the name
+    expect(page.locator("#talk-name")).to_have_text("Everything")  # the place, not the name
     expect(page).to_have_title(re.compile(r"Chat · Marlow$"))
     # The Home Screen's name: the bot's own web manifest.
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "brand.webmanifest")
@@ -78,11 +75,11 @@ def test_the_next_start_shows_the_names_before_the_bot_answers(app):
     from playwright.sync_api import expect
     page, stub, errors = app(setup=_branded)
     page.wait_for_selector("html[data-placed]", state="attached")
-    expect(page.locator("a.brand span")).to_have_text("Marlow")
+    expect(page.locator("#welcome [data-brand=product]")).to_have_text("Marlow")
     stub.slow["GET /me"] = [3.0]
     page.reload()
     # /api/me waits three seconds; the names the browser kept are there at once.
-    expect(page.locator("a.brand span")).to_have_text("Marlow", timeout=1500)
+    expect(page.locator("#welcome [data-brand=product]")).to_have_text("Marlow", timeout=1500)
     expect(page).to_have_title("Marlow", timeout=1500)
     assert not errors, errors
 
@@ -92,7 +89,7 @@ def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
     expect(page).to_have_title(re.compile(r"(^|\) )(Chat · )?Tacitus$"))
-    expect(page.locator("a.brand span")).to_have_text("Tacitus")
+    expect(page.locator("#welcome [data-brand=product]")).to_have_text("Tacitus")
     expect(page.locator("#powered-by")).to_be_hidden()
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "manifest.webmanifest")
     assert not errors, errors

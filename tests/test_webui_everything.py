@@ -6,8 +6,8 @@ a project is on screen without scrolling; Recent, above the box, holds the
 conversations the owner worked in, his newest own act first. A row opens its thread in place, with its project in the header
 and a tap that picks the project; Back finds the list where it was; a
 reply goes into that thread; the box starts a thread in the EA channel or
-the tagged project. The counts in a project and outside it agree on the
-bar, in the explorer and on Home. Links open their thread from Everything
+the tagged project. The counts in a project and outside it agree in the
+Projects menu and on Home. Links open their thread from Everything
 and from the project. The layout rules hold with 0, 1, 3 and 50 projects
 and long names. Made-up data only.
 
@@ -28,7 +28,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
-from webui_browser import FAKE_HIDDEN, FAKE_VIEWPORT, app, browser, echoed, first_drawn, open_today, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import FAKE_HIDDEN, FAKE_VIEWPORT, app, browser, echoed, first_drawn, open_today, pick, project_row, settled, stub_factory, wait_for  # noqa: E402,F401
 
 DAY = 86400
 TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
@@ -96,7 +96,7 @@ def test_a_thread_begun_an_hour_ago_in_a_project_is_on_screen_in_everything(app,
     project's name and its Needs you mark, and in Recent above the box."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, *size)
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     talk(page)
     c = stub.case
     hour = row(page, c["room"], c["hour"]["thread_key"])
@@ -223,16 +223,16 @@ def test_no_button_of_recent_changes_place_under_a_finger(app):
 def test_back_on_the_screen_a_phone_shows_what_changed_while_it_was_away(app):
     """With Today closed and the events missed: Recent has the conversation
     the owner answered on another device, and the title, Today's line and
-    the project's chip have the new number."""
+    the project's row in the Projects menu have the new number."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
     p["left"] = [{**it, "project": "Example project"} for it in p["left"][:4]]
     page, stub, errors = open_at(app, 382, 678, home=p)
     talk(page)
-    badge = page.locator(f"#channel-list .chip[data-room='{W.ROOM}'] .badge")
     expect(page).to_have_title(re.compile(r"^\(4\) "))
-    expect(badge).to_have_text("4")
+    expect(project_row(page, room=W.ROOM).locator(".badge")).to_have_text("4")
+    page.keyboard.press("Escape")
     wait_for(lambda: len(recent(page)) == 20)
     page.evaluate(FAKE_HIDDEN)
     page.evaluate("__hide(true)")
@@ -243,7 +243,8 @@ def test_back_on_the_screen_a_phone_shows_what_changed_while_it_was_away(app):
     page.evaluate("__hide(false)")
     expect(page).to_have_title(re.compile(r"^\(1\) "))
     expect(page.locator("#today-peek-count")).to_have_text("1")
-    expect(badge).to_have_text("1")
+    expect(project_row(page, room=W.ROOM).locator(".badge")).to_have_text("1")
+    page.keyboard.press("Escape")
     wait_for(lambda: recent(page)[:1], equals=[last["thread_key"]])
     assert not errors, errors
 
@@ -268,7 +269,7 @@ def test_the_title_keeps_up_behind_other_windows(app):
 
 
 def test_a_new_message_in_a_thread_below_the_rows_read_leaves_a_dot(app):
-    """No row on screen has it, so the Everything chip and Show earlier have
+    """No row on screen has it, so the top row's control and Show earlier have
     the dot, and Show earlier leads to it. A Scheduling thread that does not
     wait on the owner is not in this list, so it puts a dot on neither."""
     from playwright.sync_api import expect
@@ -284,22 +285,23 @@ def test_a_new_message_in_a_thread_below_the_rows_read_leaves_a_dot(app):
         _seed(stub)
     page, stub, errors = open_at(app, 1187, 857, setup=setup)
     talk(page)
-    every = page.locator("#channel-list .chip").first.get_by_role("img", name="new messages")
+    every = page.locator("#all-new")
     more = page.locator("#messages .more")
     expect(more).to_have_text("Show earlier")
     unread = "(c) => [...S.unread.entries()].some(([k, n]) => n && k.startsWith(c + '\\n'))"
     stub.emit_bot(W.SCHED, "Two of them answered.", thread_key=old["sched"]["thread_key"])
     wait_for(lambda: page.evaluate(unread, W.SCHED))
     settled(page)
-    expect(every).to_have_count(0)
+    expect(every).to_be_hidden()
     expect(more.get_by_role("img")).to_have_count(0)
     stub.emit_bot(W.MAIN, "The answer came today.", thread_key=old["main"]["thread_key"])
     expect(every).to_be_visible()
+    expect(page.locator("#all-rooms")).to_have_attribute("aria-label", "Project: Everything, new messages")
     expect(more.get_by_role("img", name="new messages")).to_be_attached()
     more.click()
     expect(row(page, W.MAIN, old["main"]["thread_key"]).locator(".r-new")).to_have_text("1 new")
-    expect(every).to_have_count(0)
-    page.locator(f"#channel-list .chip[data-room='{W.ROOM}']").click()
+    expect(every).to_be_hidden()
+    pick(page, room=W.ROOM)
     expect(every).to_be_visible()  # outside the project: the main conversation's
     assert not errors, errors
 
@@ -327,7 +329,7 @@ def test_a_reply_whose_thread_is_still_being_read_is_not_marked_read(app):
     page.wait_for_timeout(900)  # past the moment that reads a row on screen
     assert not [r for r in stub.read_posts if r["thread_key"] == key]
     held[0].continue_()
-    every = page.locator("#channel-list .chip").first.get_by_role("img", name="new messages")
+    every = page.locator("#all-new")
     expect(every).to_be_visible()
     page.locator("#messages .more").click()
     expect(row(page, W.MAIN, key).locator(".r-new")).to_have_text("1 new")
@@ -381,7 +383,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     at = where()
     target.locator(".rline").click()
     expect(page.locator("#thread-title")).to_contain_text("Older question 11")
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     expect(page.locator(".h-lens")).to_have_count(0)
     proj = page.locator("#thread-proj")
     expect(proj).to_have_text("Example project")
@@ -400,8 +402,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     wait_for(lambda: abs(where() - at) < 2)  # the row where it was: the list kept its place
     target.locator(".rline").click()
     page.click("#thread-proj")
-    room = page.locator(f"#channel-list .chip[data-room='{W.ROOM}']")
-    expect(room).to_have_attribute("aria-current", "true")
+    expect(page.locator("#all-rooms")).to_have_attribute("data-room", W.ROOM)
     open_today(page)
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(page.locator("#talk-name")).to_have_text("Example project")
@@ -432,11 +433,11 @@ def test_the_box_under_everything_starts_a_thread_in_the_ea_channel_or_the_tagge
 
 
 def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
-    """One rule for what waits in a project: the explorer's count for it,
-    the project's own Home list and its count, and the Everything chip's
+    """One rule for what waits in a project: the Projects menu's count for
+    it, the project's own Home list and its count, and the project's Home's
     count of what waits outside it (with an overdue item elsewhere listed
-    under the project's own list); the unread on a project's chip is the
-    explorer's and the sum of its rows' counts in Everything's list."""
+    under the project's own list); the dot on a project's row in the menu
+    is for the new messages of its rows in Everything's list."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
@@ -457,18 +458,16 @@ def test_the_counts_in_a_project_and_outside_it_agree_everywhere(app):
     expect(page.locator(".h-main .h-items > li")).to_have_count(total)  # one list: every item
     page.click("#all-rooms")
     ex = page.locator("#explorer .ex-row", has_text="Ocean sensors paper")
-    expect(ex.locator(".f-detail")).to_contain_text("2 waiting")
+    expect(ex.locator(".badge")).to_have_text("2")
+    expect(ex.locator(".badge")).to_have_attribute("aria-label", "2 waiting")
     expect(ex.get_by_role("img", name="new messages")).to_be_visible()
-    expect(page.locator("#explorer .ex-row", has_text="Example project").locator(".f-detail")).to_contain_text("1 waiting")
+    expect(page.locator("#explorer .ex-row", has_text="Example project").locator(".badge")).to_have_text("1")
+    expect(project_row(page).locator(".badge")).to_have_text(str(total))  # Everything: all that waits
     page.keyboard.press("Escape")
-    chip = page.locator(f"#channel-list .chip[data-room='{room}']")
-    expect(chip.locator(".badge")).to_have_text("2")
-    expect(chip.get_by_role("img", name="new messages")).to_be_visible()
     new = page.locator(f"#messages .trow[data-channel='{room}'] .rline .r-new")
     wait_for(lambda: new.all_inner_texts(), equals=["1 new", "1 new"])
-    chip.click()
+    pick(page, room=room)
     expect(page.locator(".h-lens .h-list-head h2")).to_have_text(["In this project (2)", "Overdue elsewhere (1)"])
-    expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(total - 2))
     expect(page.locator(".h-shape")).to_contain_text(f"{total - 2} things wait outside this project.")
     assert not errors, errors
 
@@ -488,36 +487,36 @@ def test_links_to_a_project_s_thread_open_it_from_everything_and_from_the_projec
     link = f"#/{c['room']}/{c['hour']['thread_key']}/{msgs[1]['id']}"
     page.evaluate(f"goTo({json.dumps(link)})")
     expect(page.locator(f"#messages .msg[data-id='{msgs[1]['id']}']")).to_have_class(re.compile(r"\bhit\b"))
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     expect(page.locator("#thread-proj")).to_be_visible()
     page.go_back()
     expect(page.locator("#thread-title")).to_be_hidden()
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     page.go_forward()
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     page.reload()
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     # From the project: the project stays picked, and the header needs no project of its own.
     page.evaluate(f"goTo(hashFor({json.dumps(c['room'])}))")
-    expect(page.locator(f"#channel-list .chip[data-room='{c['room']}']")).to_have_attribute("aria-current", "true")
+    expect(page.locator("#all-rooms")).to_have_attribute("data-room", c['room'])
     page.evaluate(f"goTo({json.dumps(link)})")
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
-    expect(page.locator(f"#channel-list .chip[data-room='{c['room']}']")).to_have_attribute("aria-current", "true")
+    expect(page.locator("#all-rooms")).to_have_attribute("data-room", c['room'])
     expect(page.locator("#thread-proj")).to_be_hidden()
     expect(page.locator("#to-channel")).to_have_text("Ocean sensors paper")
     # From another project, a link moves the pick to the thread's own.
     notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
     other = "#/" + W.ROOM + "/" + notes["thread_key"]
     page.evaluate(f"goTo({json.dumps(other)})")
-    expect(page.locator(f"#channel-list .chip[data-room='{W.ROOM}']")).to_have_attribute("aria-current", "true")
+    expect(page.locator("#all-rooms")).to_have_attribute("data-room", W.ROOM)
     # A fresh page on a project's thread opens it under Everything.
     url = page.url.split("#")[0]
     page.goto("about:blank")
     page.goto(url + link)
     expect(page.locator("#thread-title")).to_contain_text("Draft the abstract")
-    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     assert not errors, errors
 
 

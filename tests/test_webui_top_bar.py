@@ -42,13 +42,13 @@ def test_a_phone_gets_44px_targets_and_never_scrolls_sideways(app):
 
 def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
     """A logo that fails (the proxy in front of the bot answers 502 while
-    the bot restarts) is hidden, so the top bar shows the name alone,
+    the bot restarts) is hidden, so the welcome shows the name alone,
     never the browser's broken-image mark, and loads once more a moment
     later. One that fails again stays hidden, with no third try."""
     from playwright.sync_api import expect
-    page, stub, errors = app(context={"service_workers": "block"},
+    page, stub, errors = app(context={"service_workers": "block"}, welcome=True,
                              setup=lambda stub: stub.files_down.update({"favicon.svg": 502}))
-    logo, name = page.locator("#logo"), page.locator("#channels .brand [data-brand=product]")
+    logo, name = page.locator("#logo"), page.locator("#welcome .w-hello [data-brand=product]")
     expect(logo).to_be_hidden()
     expect(name).to_have_text("Tacitus")
     expect(name).to_be_visible()
@@ -67,8 +67,8 @@ def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
 
 
 def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_status_sheet(app):
-    """The health room is no project: in either mode the top bar leaves its
-    colour out, and its unread report changes nothing in the title. The Debug
+    """The health room is no project: in either mode the Projects menu leaves
+    it out, and its unread report changes nothing in the title. The Debug
     mode switch in the Settings menu shows the bot's answer when the menu
     opens and saves at once; with it on, the status sheet offers Open the
     health room, which opens the room's list; turning the switch off takes
@@ -78,9 +78,11 @@ def test_the_health_room_is_never_a_colour_and_the_switch_opens_it_from_the_stat
     status = {"level": "ok", "line": "All good", "conditions": [], "history": [], "news": 0, "as_of": time.time()}
     page, stub, errors = app(debug=False, status=status)
     page.wait_for_selector("html[data-placed]", state="attached")
-    room = page.locator(f'#channel-list .chip[data-room="{W.HEALTH}"]')
-    expect(page.locator("#channel-list .chip .c-name").first).to_be_visible()
+    room = page.locator(f'#ex-list .ex-row[data-room="{W.HEALTH}"]')
+    page.click("#all-rooms")
+    expect(page.locator("#ex-list .ex-row.room").first).to_be_visible()
     expect(room).to_have_count(0)
+    page.keyboard.press("Escape")
     shown = lambda: int((re.match(r"\((\d+)\)", page.title()) or [0, 0])[1])  # noqa: E731
     before = shown()
     page.locator("#open-settings").click()

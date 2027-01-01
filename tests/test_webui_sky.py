@@ -22,7 +22,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import NOON, K, state, tile, weather  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, open_today, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, open_today, settled, pick, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
 PHONE_CTX = {**CLOCK, "has_touch": True, "is_mobile": True}
@@ -162,7 +162,7 @@ def test_a_long_line_wraps_inside_today(app, width):
 def test_a_projects_today_has_the_line_at_its_top_and_no_date(app):
     from playwright.sync_api import expect
     page, stub, errors = opened(app, RAIN)
-    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    pick(page, "Example project")
     open_today(page)
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(page.locator(".h-lens .h-hello > :first-child")).to_have_text("Rain 3 to 5 pm")

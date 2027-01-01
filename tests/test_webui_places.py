@@ -17,7 +17,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_webui_beside import WIDTHS, open_at, talk_open  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, open_today, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, open_today, settled, room_menu, stub_factory, wait_for,
 )
 
 PLAIN = {"id": "r9", "name": "ea-field-trip", "kind": "room", "archived": False, "color": "#16E7CF"}  # no project
@@ -29,17 +29,16 @@ def _plain_room(stub):
 
 @pytest.mark.parametrize("width", list(WIDTHS))
 def test_a_project_room_is_named_by_its_project_wherever_the_app_names_it(app, width):
-    """The colours, Home narrowed to the project, the conversation's header,
-    the box, the tag's list and a colour's menu show the project's name, as Home's
+    """The Projects menu, Home narrowed to the project, the top row's control,
+    the box, the tag's list and a project's options show the project's name, as Home's
     items do; a room with no project shows its own name with no "ea-"."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width, setup=_plain_room)
-    if width >= 594:
-        expect(page.locator("#channel-list .chip .c-name")).to_have_text(["Everything", "Example project", "field-trip"])
-    else:  # the line holds one of the two: Projects shows, and holds both
-        expect(page.locator("#all-rooms")).to_be_visible()
     talk_open(page)
+    page.click("#all-rooms")
+    expect(page.locator("#ex-list .ex-row .f-title")).to_have_text(["Everything", "Example project", "field-trip"])
+    page.keyboard.press("Escape")
     page.click("#tag")
     expect(page.locator("#tag-box .sheet-item")).to_have_text(["No project", "Example project", "field-trip", "New project"])
     page.locator("#tag-box").get_by_role("button", name="Example project").click()
@@ -49,7 +48,8 @@ def test_a_project_room_is_named_by_its_project_wherever_the_app_names_it(app, w
     expect(page.locator("#talk-name")).to_have_text("Example project")
     page.goto(page.url.split("#")[0] + f"#/{PLAIN['id']}")
     expect(page.locator("#talk-name")).to_have_text("field-trip")
-    page.locator("#channel-list .chip.room", has_text="field-trip").click(button="right")
+    talk_open(page)
+    room_menu(page, name="field-trip")
     expect(page.locator("#room-menu h2")).to_have_text("field-trip")
     page.keyboard.press("Escape")
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])

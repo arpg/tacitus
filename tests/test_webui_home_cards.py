@@ -30,7 +30,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, open_today, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, open_item, open_today, settled, pick, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -252,7 +252,7 @@ def test_a_to_do_and_a_request_lead_to_their_places(app):
     expect(page.locator("#text")).to_be_visible()  # the composer is the owner's
     assert len([m for m in stub.messages if m["author"] == "owner"]) == owners  # nothing sent as him
     wait_for(lambda: stub.acts, equals=[act(stub, "item:deadline-w1", "start")])
-    page.click("#channels .brand")
+    page.evaluate("goTo('#/home')")
     req = opened(page, "request:w41")
     expect(req.locator(".h-req .card .card-actions button")).to_have_text(["Send"])  # its card, in the item
     expect(req.locator(".h-choices .btn")).to_have_count(0)
@@ -457,15 +457,15 @@ def test_the_deeper_briefing_keeps_working_while_the_owner_is_away_and_shows_on_
     todo = opened(page, ref)
     expect(todo.locator(".req-busy")).to_have_text(BUSY)
     first_drawn(page)
-    page.click("#channel-list .chip.room")  # a project's Home: the item is not its
+    pick(page, "Example project")  # a project's Home: the item is not its
     expect(page.locator(".h-lens")).to_be_visible()
-    page.locator("#channel-list .chip").first.click()
-    todo = opened(page, ref)  # a colour picked closes the item's thread; opened again, its briefing still at work
+    pick(page)
+    todo = opened(page, ref)  # a project picked closes the item's thread; opened again, its briefing still at work
     expect(todo.locator(".req-busy")).to_have_text(BUSY)  # still at work
-    page.click("#channel-list .chip.room")
+    pick(page, "Example project")
     expect(page.locator(".h-lens")).to_be_visible()
     finish(stub, ref)  # it comes while the owner is in the project
-    page.locator("#channel-list .chip").first.click()
+    pick(page)
     todo = opened(page, ref)
     expect(todo.locator(".h-deeper .text")).to_contain_text("The thread has three messages.")
     expect(todo.locator(".req-busy")).to_have_count(0)

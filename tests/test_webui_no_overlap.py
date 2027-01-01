@@ -7,8 +7,8 @@ open, a long title, a long project name, thirty projects, a long reply
 scrolled halfway, a card that waits on its thread's row), no two
 controls share pixels, no control is cut where it cannot scroll into view,
 nothing scrolls through a header, each popover has an edge and keeps its
-parts apart, and the one picked colour at the top looks picked and is in
-view. Made-up data only.
+parts apart, and the top row's control is whole, with the row it names marked
+in the Projects menu. Made-up data only.
 
 The grid runs by area, a file each (webui_layout.AREAS), so no file nears
 the wall's soft limit: this file holds a computer's windows at full height

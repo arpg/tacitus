@@ -132,7 +132,6 @@ function drawBrand() {
   document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
   document.title = pageTitle();
   document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', B.product);
-  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to Home`);
   $('welcome').setAttribute('aria-label', `Welcome to ${B.product}`);
   $('tour-again').querySelector('.s-label').textContent = `How ${B.product} works`;
   $('powered-by').textContent = B.powered_by;
@@ -1277,11 +1276,12 @@ function readSoon() {
   }, 400);
 }
 
-// The top bar's colours (docs/webchat.md, Home beside the conversation): Everything, then each open project room as
-// a chip in its own colour with the number of what waits on the owner there and a dot for a new message; More holds every room's options, the archived ones and New project.
-// A chip narrows Home to its project and puts its conversation beside it. In a project the Everything chip counts
-// what waits on Home outside it, so a colour never hides work. A muted room shows no dot. The health room is no project (docs/webchat.md, Debug mode): hidden while debug mode is off, and in any
-// mode left out of the colours, Everything, the explorer, the counts and Find; the status sheet opens it.
+// The top row's control (docs/webchat.md, One top row): the name of the list on show, a project's with a square in its
+// colour, and a dot for a new message elsewhere. A press opens the Projects menu: Everything, then every project with
+// the number of what waits on the owner there and a dot for a new message, each one's options, the archived ones and
+// New project. A row there narrows Home to its project and puts its conversation beside it. A muted room shows no dot.
+// The health room is no project (docs/webchat.md, Debug mode): hidden while debug mode is off, and in any mode left
+// out of Everything, the menu, the counts and Find; the status sheet opens it.
 const backstage = (c) => Boolean(c && (c.hidden || c.diagnostic));
 const projectRoom = (c) => Boolean(c) && c.kind === 'room' && !backstage(c);
 const rooms = () => S.channels.filter((c) => projectRoom(c) && !c.archived).sort((a, b) => channelName(a).localeCompare(channelName(b)));
@@ -1289,70 +1289,14 @@ const rooms = () => S.channels.filter((c) => projectRoom(c) && !c.archived).sort
 // a thread opened from Everything leaves Everything picked (route).
 Object.assign(S, { pick: '' });
 const lensRoom = () => { const c = chan(S.pick); return c && c.kind === 'room' && !c.archived ? c : null; };
-// The top bar holds a few projects, never all (docs/webchat.md, Projects are colours): Everything, then as many as fit
-// on one line, each whole and none scrolled: the picked one always, then one made while the app is open, then the
-// pinned ones, then the ones where something waits on the owner (Home's items there, then unread), then the most
-// recently used. They show in name order
-// so a chip never moves under the pointer. Projects at the end opens the explorer with all of them and counts the ones
-// the bar leaves out. No project: no row at all; one or two: their chips alone.
-Object.assign(S, { newRooms: new Set() });
-// What waits on the owner in a project, and outside it: one rule (inLens) for the bar, the explorer and the project's Home.
+// What waits on the owner in a project, and outside it: one rule (inLens) for the Projects menu and the project's Home.
 const waitingIn = (c) => (S.home && S.home.left ? S.home.left.filter((it) => inLens(it, c)).length : 0);
 const waitingOut = (c) => (S.home && S.home.left ? S.home.left.length - waitingIn(c) : 0);
-function chipOrder(lens, all) {
-  const out = [], seen = new Set(), add = (c) => { if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); } };
-  add(lens);
-  all.filter((c) => S.newRooms.has(c.id)).forEach(add); // one made while the app is open: about to be used
-  all.filter((c) => c.pinned).forEach(add);
-  all.filter((c) => waitingIn(c) || unreadFor(c.id)).sort((a, b) => waitingIn(b) - waitingIn(a) || unreadFor(b.id) - unreadFor(a.id)).forEach(add);
-  [...all].sort((a, b) => (b.last_at || 0) - (a.last_at || 0)).forEach(add);
-  return out;
-}
-// A chip's name that does not fit its chip shows its first words whole and an ellipsis, never a word cut in two (a
-// first word too long for the line is cut); the whole name is its title.
-function wordFit(el) {
-  const nm = el.querySelector('.c-name'), words = nm.textContent.split(' ');
-  if (nm.scrollWidth > nm.clientWidth + 1) el.title = nm.textContent;
-  while (words.length > 1 && nm.scrollWidth > nm.clientWidth + 1) { words.pop(); nm.textContent = `${words.join(' ').replace(/[\s,;:-]+$/, '')}…`; }
-}
+// With no project and no way to make one, and Everything on show, there is nothing to pick: the control is a name.
 function renderChannels() {
-  const lens = lensRoom(), main = mainChannel(), all = rooms(), away = lens ? waitingOut(lens) : 0;
-  const chip = (c, label, n, fresh, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
-    'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
-  h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (c.kind === 'room' ? '' : ' muted'),
-    'aria-label': `${n} waiting${c.kind === 'room' ? '' : ' outside this project'}` }, String(n)) : null, fresh ? newDot() : null);
-  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, lens ? newIn(EVERY, (ch) => ch === lens.id) : earlierNew(EVERY), !lens) : null;
-  const had = row.contains(document.activeElement) ? document.activeElement.getAttribute('href') : ''; // a redraw keeps the focus on its chip
-  document.body.classList.toggle('no-rooms', !all.length);
-  const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), waitingIn(c), newIn(c.id), c === lens));
-  const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-  let room = Infinity, used = 0;
-  const fit = () => { room = Math.min(room, row.clientWidth); used = every ? every.offsetWidth : 0;
-    let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
-    return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
-  // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
-  $('all-rooms').hidden = S.channels.filter(projectRoom).length < 3;
-  const label = (left) => { $('all-rooms').textContent = left ? `Projects +${left}` : 'Projects';
-    $('all-rooms').setAttribute('aria-label', left ? `Projects: ${left} more not shown` : 'Projects'); };
-  let keep = [];
-  label(0);
-  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again in the narrower one
-    row.replaceChildren(...[every, ...chips].filter(Boolean));
-    if (!pass) chips.forEach(wordFit); // a long name: its first words whole
-    keep = fit();
-    if ($('all-rooms').hidden && keep.length < chips.length) { $('all-rooms').hidden = false; keep = fit(); }
-    if (room && chips.length && !keep.includes(chips[0]) && (lens || !keep.length)) { // the picked one (or the first) always shows: its name shortened to the room left
-      Object.assign(chips[0].style, { flex: '0 1 auto', minWidth: '0', maxWidth: `${Math.max(0, room - (every ? every.offsetWidth + gap : 0))}px` });
-      wordFit(chips[0]);
-      keep.splice(0, keep.length, chips[0]);
-    }
-    label(all.length - keep.length);
-    if (row.clientWidth >= room) break;
-  }
-  row.replaceChildren(...[every, ...keep.sort((a, b) => a.textContent.localeCompare(b.textContent))].filter(Boolean));
-  const back = had && [...row.children].find((el) => el.getAttribute('href') === had);
-  if (back) back.focus({ preventScroll: true });
-  S.chipW = row.clientWidth;
+  const lens = lensRoom(), at = placeNow();
+  $('all-rooms').disabled = !(S.channels.some(projectRoom) || roomsOn() || (at && at.kind !== 'main'));
+  $('all-new').hidden = !(lens ? newIn(EVERY, (ch) => ch === lens.id) : earlierNew(EVERY));
   document.title = pageTitle();
   talkHead();
 }
@@ -1416,6 +1360,8 @@ const earlierNew = (key) => { const th = S.threads.get(key), rows = rowsRead(key
 // Back from a thread: to the picked project's list, to Everything's from a thread it holds, else to its own place's.
 const backHash = () => { const c = chan(S.channel) || {}, main = mainChannel();
   return hashFor(lensRoom() ? S.pick : main && everyPlace(c) ? main.id : S.channel); };
+// The list the top row's control names: the one on show, or the one Back opens from a conversation.
+const placeNow = () => chan(inThread() ? parseHash(backHash()).ch : S.channel);
 function whereAt(place) {
   if (S.where === place) return;
   S.where = place;
@@ -1424,13 +1370,12 @@ function whereAt(place) {
 function talkHead() {
   const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [], open = inThread();
   const name = !c || c.kind === 'main' ? CHAT : channelName(c), away = open && Boolean(c) && c.kind === 'room' && !room;
-  $('talk-name').textContent = name;
-  const back = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : CHAT;
-  $('channel-back-name').textContent = back;
-  // Chat is one tap away from any other list and from a thread whose way back goes elsewhere.
-  const m = mainChannel();
-  $('to-main').hidden = !m || (open ? back === CHAT : !room && (!c || c.kind === 'main'));
-  if (m) $('to-main').setAttribute('href', hashFor(m.id));
+  const place = placeNow(), here = !place || place.kind === 'main' ? 'Everything' : channelName(place);
+  const ctl = $('all-rooms'), sq = Boolean(place) && place.kind === 'room', m = mainChannel();
+  $('talk-name').textContent = here;
+  ctl.classList.toggle('room', sq); ctl.style.setProperty('--room-color', (sq && place.color) || '');
+  if (sq) ctl.dataset.room = place.id; else delete ctl.dataset.room;
+  $('channel-back-name').textContent = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : CHAT;
   $('thread').classList.toggle('in-thread', open);
   if (open) $('recent').hidden = true; // Recent is the list's; drawRecent brings it back with the list
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
@@ -1444,7 +1389,6 @@ function talkHead() {
     pj.setAttribute('aria-label', `Go to ${channelName(c)}`);
     pj.style.setProperty('--room-color', c.color || '');
   }
-  $('talk-name').hidden = open;
   $('to-channel').hidden = !open;
   $('thread-title').hidden = !open;
   $('talk-find').hidden = open || !S.channel;
@@ -1454,6 +1398,7 @@ function talkHead() {
   document.body.classList.toggle('lensed', Boolean(room));
   // Something new in the list the way back opens, beside the thread on screen.
   $('back-new').hidden = !open || !newIn(room ? S.pick : m && everyPlace(c) ? EVERY : S.channel, (ch, tk) => ch === S.channel && tk === S.thread);
+  ctl.setAttribute('aria-label', `Project: ${here}${$('all-new').hidden ? '' : ', new messages'}`);
   $('tag').hidden = open || !c || c.kind !== 'main' || !(rooms().length || roomsOn());
   if (room && S.tag) setTag('');
 }
@@ -2128,7 +2073,7 @@ const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name,
   || (it.href || '').startsWith(`${hashFor(room.id)}/`);
 // One project's Home: its name in its colour, what is left for the owner in it, anything overdue elsewhere under it, what
 // waits for later and what got done in it today, and how many things wait outside it, a tap from Everything. Its count is
-// the explorer's, and the count outside it the Everything chip's (waitingIn, waitingOut).
+// the explorer's, and the count outside it is what waits elsewhere (waitingIn, waitingOut).
 function lensHome(box, x, room) {
   const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
   const left = x.left.filter((it) => inLens(it, room)), late = x.left.filter((it) => !inLens(it, room) && it.urgency === 'overdue');
@@ -2733,7 +2678,7 @@ async function loadThreads(ch, older) {
     th.loading = false;
   }
   if ((chan(ch) || {}).kind === 'digest') renderThreads();
-  if (ch === EVERY) renderChannels(); // its chip's dot is for what lies below the rows read
+  if (ch === EVERY) renderChannels(); // the control's dot is for what lies below the rows read
   if (ch === listKey()) { talkHead(); if (S.placed && !inThread()) drawRows(); }
 }
 
@@ -3067,7 +3012,7 @@ function apply(type, data, seq = 0) {
     const i = S.channels.findIndex((c) => c.id === data.id);
     if (i >= 0) S.channels[i] = { ...S.channels[i], ...data }; else S.channels.push(data);
     // A new room's event names no project: the list read once the bot has bound it gives its project's name.
-    if (i < 0 && data.kind === 'room') { S.newRooms.add(data.id); [3000, 15000].forEach((ms) => setTimeout(recount, ms)); }
+    if (i < 0 && data.kind === 'room') [3000, 15000].forEach((ms) => setTimeout(recount, ms));
     takeCounts(data.id, data);
     passed(data.id, seq);
     recentSoon(); // a place archived or back
@@ -3196,7 +3141,7 @@ async function fixParent(ch, tk) {
       Object.assign(p, { partial: false }, newerReplies({ ...rows[0], reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined }, p));
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
-    renderChannels(); // a thread below the rows read puts its dot on Everything
+    renderChannels(); // a thread below the rows read puts its dot on the control
   } catch { /* the list keeps the message it has */ }
 }
 
@@ -3549,8 +3494,7 @@ function drawSuggest() {
 // copy, when a redraw replaced it). One drawn over the conversation dims the rest of the screen, so its edge is plain and
 // a tap on the dim only closes it. `p`: {inside(node), close(), from, dim}.
 const POP = { open: null };
-const keyOfEl = (el) => (!el ? '' : el.id ? `#${CSS.escape(el.id)}` : el.dataset.room ? `.chip[data-room="${CSS.escape(el.dataset.room)}"]`
-  : el.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : '');
+const keyOfEl = (el) => (!el ? '' : el.id ? `#${CSS.escape(el.id)}` : el.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : '');
 const backTo = (el, key) => { const to = el && el.isConnected ? el : key && document.querySelector(key); if (to) to.focus({ preventScroll: true }); };
 function popOpen(p) {
   if (POP.open) popClose(false);
@@ -3596,7 +3540,7 @@ function popovers() {
 }
 
 // A dialog lets go as a popover does: a press on its dimmed backdrop (that started there, not a drag out of it, nor
-// the end of the long press that opened it) closes it, unless words typed in it would be lost; Escape is the
+// a press that began before it opened) closes it, unless words typed in it would be lost; Escape is the
 // browser's. A sheet docked at a phone's foot closes with a swipe down from its top too. The focus goes back to the
 // control that opened it.
 function dialogs() {
@@ -3635,7 +3579,8 @@ function dialogs() {
     const d = r.target;
     if (d.tagName !== 'DIALOG' || !d.open || r.oldValue !== null) return;
     watch(d);
-    d.opener = from && !from.closest('dialog') ? from : null;
+    const host = from && from.closest('dialog'); // one that replaces the dialog it was opened from takes its opener
+    d.opener = host ? (host.open ? null : host.opener) : from;
     d.openerKey = keyOfEl(d.opener);
   })).observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['open'] });
 }
@@ -4269,7 +4214,6 @@ function shape() {
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
   fitTag();
   fitScrim();
-  if (S.ready && $('channel-list').clientWidth !== S.chipW) renderChannels(); // the bar holds what its new width fits
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -5909,10 +5853,9 @@ async function markRead(c, btn) {
 
 /* -- A project's menu: colour, rename, mute, archive, bring back ----- */
 
-// A project's colour at the top has a menu: a right-click opens it with a mouse, a long press (600 ms, held still)
-// with a finger, and More lists every project, open and archived, with New project. It gives the room its colour,
-// renames it in place, mutes or unmutes it, archives it after one plain question, or brings an archived one back. The
-// answer redraws the colours at once, and the bot's `channel` event does in every other open app.
+// A project has a menu: the ⋯ on its row in the Projects menu opens it. It gives the room its colour, renames it in
+// place, mutes or unmutes it, archives it after one plain question, or brings an archived one back. The answer
+// redraws the control and the menu at once, and the bot's `channel` event does in every other open app.
 const hasMenu = (c) => c.kind === 'room' || c.kind === 'digest'; // the digests' menu (To read) mutes them
 function newProject() {
   if ($('room-menu').open) $('room-menu').close();
@@ -5927,40 +5870,47 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
   '#EE220C', '#D31876', '#004D80', '#006C65', '#017100', '#F27200', '#B51800', '#970E53',
   '#FFFFFF', '#D6D5D5', '#929292', '#5E5E5E', '#000000'];
 
-/* -- The project explorer: every project, found, picked, pinned ---------- */
+/* -- The Projects menu: every project, found, picked, pinned ---------- */
 
-// Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
-// with the focus, filters by the project's status (Open by default, Dormant, Closed for closed and completed ones,
-// Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
-// a dot for a new message, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
-// most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
-// the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
+// The top row's control opens the Projects menu (docs/webchat.md, The Projects menu): a search field, filters by the
+// project's status where any is not open (Open by default, Dormant, Closed for closed and completed ones, Archived for
+// the rooms put away), Everything first, and a row per project with its colour, its name, a dot for a new message,
+// when it last moved, what waits on the owner there, a pin and its options. The picked row is marked. Pinned ones
+// first, then waiting ones, then the most recent; grouped by the store's domain when the projects use more than one,
+// a pinned one first in its group. A row picks its project and closes the menu. The arrows move, Enter opens, Escape
+// closes. New project is at its foot. With a mouse the field has the focus; on a touch screen Close has it, so no
+// keyboard rises until the field is tapped.
 const EX = { by: 'active', at: 0, rows: [] };
 const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
 function exDraw() {
-  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom);
+  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom), main = mainChannel(), here = placeNow();
   const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
+  $('ex-by').hidden = !EX_BY.some(([k]) => k !== 'active' && counts[k]);
   $('ex-by').replaceChildren(...EX_BY.filter(([k]) => k === 'active' || counts[k]).map(([k, label]) => h('button', { type: 'button',
     class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); $('ex-q').focus(); } },
   label, h('span', { class: 'n' }, String(counts[k])))));
   EX.rows = places.filter((c) => exState(c) === EX.by && (!terms.length || fits(terms, `${channelName(c)} ${roomSlug(c)}`)))
-    .sort((a, b) => waitingIn(b) - waitingIn(a) || (b.last_at || 0) - (a.last_at || 0));
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || waitingIn(b) - waitingIn(a) || (b.last_at || 0) - (a.last_at || 0));
   const domains = [...new Set(EX.rows.map((c) => (c.project || {}).domain || ''))];
   const dom = (c) => (c.project || {}).domain || '';
   if (domains.length > 1) EX.rows.sort((a, b) => Number(!dom(a)) - Number(!dom(b)) || dom(a).localeCompare(dom(b))); // no domain: Other, last
+  if (main && EX.by === 'active' && (!terms.length || fits(terms, 'Everything'))) EX.rows.unshift(main);
   EX.at = Math.min(EX.at, Math.max(0, EX.rows.length - 1));
   let group = null;
   $('ex-list').replaceChildren(...EX.rows.flatMap((c, i) => {
-    const d = (c.project || {}).domain || '', head = domains.length > 1 && d !== group ? h('li', { class: 'f-head', role: 'presentation' }, cap(d) || 'Other') : null;
-    group = d;
-    const w = waitingIn(c), meta = [w ? `${w} waiting` : '', c.last_at ? when(c.last_at, true) : ''].filter(Boolean).join(' · ');
-    return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row room' + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
+    const room = c.kind === 'room', name = room ? channelName(c) : 'Everything', d = dom(c);
+    const head = room && domains.length > 1 && d !== group ? h('li', { class: 'f-head', role: 'presentation' }, cap(d) || 'Other') : null;
+    if (room) group = d;
+    const w = room ? waitingIn(c) : waitingAll(), meta = room && c.last_at ? when(c.last_at, true) : '';
+    return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row' + (room ? ' room' : '') + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
+      'data-room': room ? c.id : null, 'aria-current': c === here ? 'true' : null,
       css: c.color ? { '--room-color': c.color } : null, onclick: (e) => { if (!e.target.closest('button')) exGo(c); } },
-    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, channelName(c), unreadFor(c.id) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
-    c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
-      'aria-label': c.pinned ? `Unpin ${channelName(c)} from the top bar` : `Pin ${channelName(c)} to the top bar`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
-    h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${channelName(c)}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯'))];
+    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, name, newIn(room ? c.id : EVERY) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
+    w ? h('span', { class: 'badge', 'aria-label': `${w} waiting` }, String(w)) : null,
+    !room || c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
+      'aria-label': c.pinned ? `Unpin ${name}` : `Pin ${name} to the top of the list`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
+    room ? h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${name}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯') : null)];
   }).filter(Boolean), ...(EX.rows.length ? [] : [h('li', { class: 'f-head', role: 'presentation' }, terms.length ? 'No project has those words.' : 'None here.')]));
   if (EX.rows.length) $('ex-q').setAttribute('aria-activedescendant', `ex-${EX.at}`); else $('ex-q').removeAttribute('aria-activedescendant');
 }
@@ -5974,7 +5924,7 @@ function openExplorer() {
     const field = h('input', { id: 'ex-q', type: 'search', placeholder: 'Find a project', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go',
       'aria-label': 'Find a project', role: 'combobox', 'aria-controls': 'ex-list', 'aria-expanded': 'true' });
     const dlg = h('dialog', { id: 'explorer', 'aria-label': 'Projects' },
-      h('div', { class: 'f-top' }, field, h('button', { type: 'button', class: 'btn small plain', onclick: () => dlg.close() }, 'Close')),
+      h('div', { class: 'f-top' }, field, h('button', { type: 'button', class: 'btn small plain', autofocus: true, onclick: () => dlg.close() }, 'Close')),
       h('div', { id: 'ex-by', role: 'group', 'aria-label': 'Which projects' }), h('ul', { id: 'ex-list', role: 'listbox', 'aria-label': 'Projects' }),
       h('div', { class: 'ex-foot' }, h('button', { type: 'button', id: 'ex-new', class: 'btn small', onclick: () => { dlg.close(); newProject(); } }, 'New project')));
     field.addEventListener('input', () => { EX.at = 0; exDraw(); });
@@ -5993,8 +5943,10 @@ function openExplorer() {
   Object.assign(EX, { by: 'active', at: 0 });
   $('ex-q').value = '';
   exDraw();
+  EX.at = Math.max(0, EX.rows.indexOf(placeNow())); // the cursor starts on the picked row
+  exDraw();
   if (!$('explorer').open) $('explorer').showModal();
-  $('ex-q').focus();
+  if (!phoneHere()) $('ex-q').focus();
 }
 
 function roomMenu(id, mode = 'menu') {
@@ -6057,33 +6009,9 @@ async function roomDo(c, verb, color) {
   }
 }
 
-// The menu's own dialog, a tap outside it to close it (not the end of the
-// press that opened it), and the long press on a project's colour.
+// The options' own dialog.
 function roomMenus() {
-  const dlg = h('dialog', { id: 'room-menu', 'aria-labelledby': 'room-menu-title' });
-  document.body.append(dlg);
-  const list = $('channel-list');
-  let timer = 0, fired = 0, at = [0, 0], swallow = false;
-  const stop = () => { clearTimeout(timer); timer = 0; };
-  list.addEventListener('pointerdown', (e) => {
-    const row = e.pointerType === 'touch' && e.target.closest('[data-room]');
-    if (!row) return;
-    at = [e.clientX, e.clientY];
-    timer = setTimeout(() => { timer = 0; fired = Date.now(); swallow = true; roomMenu(row.dataset.room); }, 600);
-  });
-  list.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) stop(); });
-  ['pointerup', 'pointercancel'].forEach((t) => list.addEventListener(t, stop));
-  list.addEventListener('click', (e) => { if (Date.now() - fired < 800) { e.preventDefault(); e.stopPropagation(); } }, true);
-  // Nor does it press the sheet's button that opened under the finger: the sheet takes a click after a press of its own.
-  dlg.addEventListener('pointerdown', () => { swallow = false; }, true);
-  dlg.addEventListener('click', (e) => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
-  // A right-click on a project's colour opens its menu, as the long press does with a finger.
-  list.addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('[data-room]');
-    if (!row) return;
-    e.preventDefault();
-    if (!timer && Date.now() - fired >= 800) roomMenu(row.dataset.room);
-  });
+  document.body.append(h('dialog', { id: 'room-menu', 'aria-labelledby': 'room-menu-title' }));
 }
 
 /* -- Teaching: the welcome, the examples, New project ---------------- */

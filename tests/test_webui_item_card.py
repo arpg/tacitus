@@ -297,10 +297,11 @@ def test_on_a_phone_an_items_thread_takes_the_screen_with_its_way_back(app, size
 
 
 @pytest.mark.parametrize("width", [382, 1187])
-def test_a_long_project_name_is_never_cut_mid_word_or_with_a_count(app, width):
-    """A project chip too long for its place shows its first words whole and
-    an ellipsis (the whole name is its title); a name the bot cut upstream
-    shows no count anywhere."""
+def test_a_long_project_name_never_shows_the_bot_s_cut_mark(app, width):
+    """The Projects menu names each project on one line (a long name ends
+    in an ellipsis the browser draws); a name the bot cut upstream shows no
+    count anywhere."""
+    from playwright.sync_api import expect
     page, stub, errors = item_app(app, (width, 800 if width > 900 else 678), {},
                                   context={"bypass_csp": True})
     if width < 900:
@@ -309,23 +310,21 @@ def test_a_long_project_name_is_never_cut_mid_word_or_with_a_count(app, width):
         stub.add_room(f"Project {i:02d}")
     stub.add_room(LONG)
     cut = stub.add_room(LONG[:30] + " [cut: 54 more characters]")
-    stub.add(cut["id"], "A note on the ridge.", author="owner")  # recent: the bar shows it first
-    wait_for(lambda: page.locator("#channel-list .chip.room").count() > 0)
+    stub.add(cut["id"], "A note on the ridge.", author="owner")
+    wait_for(lambda: page.evaluate("S.channels.filter(projectRoom).length"), equals=10)
     page.goto(page.url.split("#")[0])  # read again with the rooms in
-    page.wait_for_selector("#channel-list .chip.room")
+    page.wait_for_selector("html[data-placed]", state="attached")
     settled(page)
-    names = page.locator("#channel-list .chip.room .c-name").all_inner_texts()  # settled: the bar drawn from the read after the reload
+    page.click("#all-rooms")
     full = [f"Project {i:02d}" for i in range(6)] + [LONG, LONG[:30], "Example project"]
-    for n in names:
-        assert "[cut:" not in n and "more characters" not in n, n
-        if n.endswith("…"):
-            head = n[:-1]
-            assert any(f.startswith(head) and (len(f) == len(head) or f[len(head)] == " ") for f in full), n  # whole words
-        else:
-            assert n in full, n
-        wait_for(lambda: page.evaluate("(n) => { const e = [...document.querySelectorAll('#channel-list .c-name')]"
-                                       ".find((x) => x.textContent === n); return e.scrollWidth <= e.clientWidth + 1; }", n),
-                 msg=n)  # no ellipsis drawn over it: what shows is the whole text
+    names = page.locator("#ex-list .ex-row.room .f-title")
+    expect(names).to_have_count(len(full))
+    # A name is whole, or the bot's cut shown as its first words and an ellipsis.
+    heads = lambda: [n for n in names.all_text_contents() if n not in full and not (  # noqa: E731
+        n.endswith("…") and any(f.startswith(n[:-1]) and (len(f) == len(n) - 1 or f[len(n) - 1] == " ") for f in full))]
+    wait_for(lambda: heads() == [] and len(names.all_text_contents()) == len(full))
+    wait_for(lambda: page.evaluate("[...document.querySelectorAll('#ex-list .ex-row')].every((r) => r.getBoundingClientRect().height <= 64)"))  # one line each
+    page.keyboard.press("Escape")
     wait_for(lambda: "[cut:" not in text_of(page))
     assert not errors, errors
 

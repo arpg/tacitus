@@ -4,7 +4,7 @@ drops the click of a control replaced meanwhile: a tap on Send that sends
 nothing. The app holds what would draw until the press is over (PRESS in
 app.js), then draws it. Beside it: a search cleared as a conversation opens
 never paints the list over it, `wait_for` lets a test's own request
-handlers run, and on a phone a row or a chip shows that it is pressed.
+handlers run, and on a phone a row or the control shows that it is pressed.
 Made-up data only."""
 from __future__ import annotations
 
@@ -114,10 +114,10 @@ def test_a_press_on_a_row_of_find_counts_when_the_answer_comes_before_the_finger
     assert not errors, errors
 
 
-def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
+def test_on_a_phone_a_row_or_the_control_under_a_finger_shows_it_is_pressed(app):
     """A phone has no hover, so the things a person taps most answer the
-    press itself: a row of Today, a conversation's row, a colour that is
-    not picked, a Recent button, a row of Find and a row of Projects take
+    press itself: a row of Today, a conversation's row, the top row's
+    control, a Recent button, a row of Find and a row of Projects take
     the pressed ground while the finger is down, and their own again when
     it slides off. A conversation's row shows it on its reply line, with
     the line's edge. A press on a button or a card inside a row moves the
@@ -161,7 +161,7 @@ def test_on_a_phone_a_row_or_a_chip_under_a_finger_shows_it_is_pressed(app):
     waits = page.locator("#messages .trow:has(.card)").first
     spared(waits.locator(".reactions button.chip").first)
     spared(waits.locator(".card .card-title").first)
-    answers(page.locator("#channel-list .chip.room:not(.on)").first)
+    answers(page.locator("#all-rooms"))
     answers(page.locator("#recent .rc").first)
     page.click("#search-open")
     answers(page.locator("#find-list .f-row:not(.on)").first)

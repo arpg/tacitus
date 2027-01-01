@@ -285,6 +285,28 @@ def open_thread(page, title):
     page.wait_for_selector("#messages .msg")
 
 
+def project_row(page, room=None, name=None):
+    """The Projects menu open; the row of a room id, of a name, or Everything's (the first)."""
+    if not page.locator("#explorer[open]").count():
+        page.click("#all-rooms")
+    if room:
+        return page.locator(f"#ex-list .ex-row[data-room='{room}']")
+    return (page.locator("#ex-list .ex-row", has=page.locator(".f-title", has_text=name)) if name else page.locator("#ex-list .ex-row")).first
+
+
+def pick(page, name=None, room=None):
+    """Pick a project as a tap on its row in the Projects menu does; none: Everything."""
+    from playwright.sync_api import expect
+    project_row(page, room, name).click()
+    expect(page.locator("#explorer")).to_be_hidden()
+
+
+def room_menu(page, room=None, name=None):
+    """A project's options, from its row in the Projects menu."""
+    project_row(page, room, name).locator(".ex-menu").click()
+    page.wait_for_selector("#room-menu[open]")
+
+
 def to_channel(page):
     """Back from an open thread to its channel, as the row back does; the
     channel's box then starts a thread."""
@@ -365,7 +387,7 @@ SUBS = [{"id": "s1", "host": "push.example.com", "created_at": 1767225600, "last
 
 # The controls a finger presses, and the ones under 44px of the visible ones.
 SMALL_TARGETS = """() => [...document.querySelectorAll(
-    'button, select, textarea, summary, #channel-list .chip, a.thread-item, label.toggle')].filter((el) => {
+    'button, select, textarea, summary, a.thread-item, label.toggle')].filter((el) => {
   const r = el.getBoundingClientRect();
   if (!r.width || getComputedStyle(el).visibility === 'hidden' || r.bottom < 0 || r.top > innerHeight) return false;
   return r.height < 44 || (el.classList.contains('icon') && r.width < 44);

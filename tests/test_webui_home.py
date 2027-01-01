@@ -20,7 +20,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, first_drawn, open_item, open_today, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, card_block, first_drawn, open_item, open_today, pick, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -120,7 +120,7 @@ def test_a_push_that_names_rows_opens_today_with_them_marked(app):
 def test_a_bot_without_home_opens_on_the_conversation(app):
     from playwright.sync_api import expect
     page, _stub, errors = app()
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     expect(page.locator("#threads")).to_be_hidden()
     assert not errors, errors
 
@@ -237,15 +237,15 @@ def test_done_today_links_to_its_places_and_back_returns_to_today(app):
     assert not errors, errors
 
 
-def test_the_brand_and_the_home_row_lead_home(app):
+def test_the_menu_s_everything_row_leads_home(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     first_drawn(page)
-    page.click("#channel-list .chip.room")
+    pick(page, "Example project")
     expect(page.locator(".h-lens")).to_be_visible()
-    page.click("#channels .brand")
+    pick(page)
     expect(page.locator(".h-lens")).to_have_count(0)  # Home, Everything
-    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#talk-name")).to_have_text("Everything")
     assert not errors, errors
 
 

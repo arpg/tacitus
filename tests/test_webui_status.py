@@ -257,7 +257,10 @@ def test_debug_mode_offers_the_health_room_from_the_sheet_and_everything_never_l
     page.wait_for_selector("html[data-placed]", state="attached")
     stub.add(W.HEALTH, ":rotating_light: EA SENTINEL: a made-up problem.")
     page.wait_for_timeout(300)
-    expect(page.locator(f'#channel-list .chip[data-room="{W.HEALTH}"]')).to_have_count(0)
+    page.click("#all-rooms")
+    expect(page.locator("#ex-list .ex-row.room").first).to_be_visible()
+    expect(page.locator(f'#ex-list .ex-row[data-room="{W.HEALTH}"]')).to_have_count(0)
+    page.keyboard.press("Escape")
     expect(page.locator("#messages")).not_to_contain_text("EA SENTINEL")
     expect(page.locator(f"#messages .trow[data-channel='{W.HEALTH}']")).to_have_count(0)
     page.click("#light-nav")
@@ -326,7 +329,7 @@ def test_a_phones_top_bar_holds_the_light_with_nothing_overlapping_at_382px(app)
         if (r[i].right > r[j].left + 0.5 && r[j].right > r[i].left + 0.5 && r[i].bottom > r[j].top + 0.5 && r[j].bottom > r[i].top + 0.5)
           out.push([els[i].id || els[i].className, els[j].id || els[j].className]);
       return [els.map((e) => e.id || e.className), out]; }"""
-    top = "#channels > .brand, #search-open, #light-nav, #open-settings"
+    top = "#all-rooms, #search-open, #light-nav, #open-settings"
     expect(page.locator("#light-nav")).to_be_visible()
     wait_for(lambda: "light-nav" in (got := page.evaluate(overlaps, top))[0] and "open-settings" in got[0] and not got[1])
     stub.set_status(summary(SIGN_IN))

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, pick, stub_factory, wait_for,
 )
 
 
@@ -82,7 +82,7 @@ def test_with_nothing_typed_the_conversations_come_in_recents_order(app):
     page.goto("about:blank")
     page.goto(base + "#/" + W.ROOM)  # a fresh page on a project: its list is the first one the app reads
     expect(page.locator("#talk-name")).to_have_text("Example project")
-    page.locator("#channel-list .chip", has_text="Everything").click()
+    pick(page)
     recent = ["Here is the figure.", "Draft a reply to the budget question from the example lab."]
     expect(page.locator("#recent .rc")).to_have_text(recent)
     page.click("#search-open")

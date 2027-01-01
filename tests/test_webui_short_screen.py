@@ -24,7 +24,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_layout as L  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, frames, open_today, settled, stub_factory,
+    FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, frames, open_today, settled, room_menu, stub_factory,
     wait_for,
 )
 
@@ -40,7 +40,7 @@ BOXES = """() => {
     return r.width && r.height ? [r.top, r.bottom, r.left, r.right] : null; };
   const vv = window.visualViewport;
   return { thread: box('#thread'), bar: box('#thread > .bar'), composer: box('#composer'), messages: box('#messages'),
-    home: box('#threads'), top: box('#channels'), chips: box('#channel-list'), tag: box('#tag-box'), find: box('#tag-box input'),
+    home: box('#threads'), top: box('#channels'), chips: box('#all-rooms'), tag: box('#tag-box'), find: box('#tag-box input'),
     seen: [vv.offsetTop, vv.offsetTop + vv.height], buttons: [...document.querySelectorAll('#thread > .bar button')]
       .filter((b) => b.getBoundingClientRect().width).map((b) => b.getBoundingClientRect().top),
     classes: document.body.className };
@@ -133,14 +133,14 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     keyboard(page, width, kb, resize=resize)
     holds(page, talk_fills, kb)
     expect(peek).to_be_hidden()
-    expect(page.locator("#channel-list")).to_be_hidden()
+    expect(page.locator("#all-rooms")).to_be_hidden()
     expect(page.locator("#text")).to_be_focused()
     if width < 560:  # the topic's state buttons wait for the keyboard to go down
         expect(page.locator("#thread-state")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     keyboard_down(page, width, height)
     wait_for(lambda: "talk-full" not in page.evaluate("document.body.className"))
-    expect(page.locator("#channel-list")).to_be_visible()
+    expect(page.locator("#all-rooms")).to_be_visible()
     expect(peek).to_be_visible(visible=tray)
     expect(page.locator("#messages")).to_be_visible()
     assert not errors, errors
@@ -293,7 +293,7 @@ def test_with_the_keyboard_up_a_dialog_sits_in_what_the_keyboard_leaves(app, wid
     inside = ("(sel) => { const r = document.querySelector(sel).getBoundingClientRect(), v = window.visualViewport;"
               " return r.top >= v.offsetTop - 1 && r.bottom <= v.offsetTop + v.height + 1; }")
     page, stub, errors = open_at(app, width, height)
-    page.click("#channel-list .chip.room", button="right")
+    room_menu(page, name="Example project")
     page.click("#room-menu .sheet-item >> text=Rename")
     keyboard(page, width, kb, field="#room-menu-name", resize=False)
     wait_for(lambda: page.evaluate(inside, "#room-menu") and page.evaluate(inside, "#room-menu-name"))
