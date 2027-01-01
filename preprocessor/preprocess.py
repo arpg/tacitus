@@ -1959,6 +1959,22 @@ def _on_domain(addr: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+_LETTER_WORD = re.compile(r"recommend|referee|reference", re.I)
+
+
+def _asks_for_a_letter(sender: str, subject: str, preview: str) -> bool:
+    """A request or reminder for a recommendation letter, by the letter
+    rules (case_kinds/letter.py). Portals send them from no-reply
+    addresses, yet each one is the user's to answer, so the automated-sender
+    filters do not apply. The subject must name it: a portal's other mail
+    mentions letters in its text."""
+    if not _LETTER_WORD.search(subject) or "you have submitted" in subject.lower():
+        return False
+    from case_kinds import letter
+    got = letter.detect({"subject": subject, "from": sender, "ask": preview}, plugin_senders=((), ()))
+    return bool(got) and got["role"] in ("request", "reminder")
+
+
 def detect_needs_response(inbox: list, sent: list) -> list:
     """
     Emails in the inbox that likely need a response.
@@ -2058,17 +2074,17 @@ def detect_needs_response(inbox: list, sent: list) -> list:
         subject_lower = subject.lower()
 
         # --- Exclusions: automated/non-human emails ---
-        if any(pat in from_addr for pat in AUTO_SENDER_PATTERNS):
-            continue
+        asks_letter = _asks_for_a_letter(from_addr, subject or "", m.get("bodyPreview") or "")
         from_domain = from_addr.split("@")[-1] if "@" in from_addr else ""
-        if from_domain in AUTO_SENDER_DOMAINS:
+        if not asks_letter and (any(pat in from_addr for pat in AUTO_SENDER_PATTERNS)
+                                or from_domain in AUTO_SENDER_DOMAINS):
             continue
         if any(pat in subject_lower for pat in AUTO_SUBJECT_PATTERNS):
             continue
         if any(subject_lower.startswith(pfx) for pfx in CALENDAR_PREFIXES):
             continue
         # Delivery status / read receipts
-        if m.get("internetMessageHeaders"):
+        if m.get("internetMessageHeaders") and not asks_letter:
             headers = {h.get("name", "").lower(): h.get("value", "")
                        for h in m["internetMessageHeaders"]}
             if "x-auto-response-suppress" in headers:

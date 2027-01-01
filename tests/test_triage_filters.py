@@ -347,6 +347,21 @@ def test_row_parked_for_today_is_todays_item():
     assert top == [] and rest and rest[0]["score"] == 5, (top, rest)
 
 
+def test_a_portals_letter_request_is_kept_and_its_other_mail_is_not():
+    """Portals ask for letters from no-reply addresses; each is the user's to answer."""
+    asks = ["Reference Letter Request for Quinn Harper", "Quinn Harper requests your recommendation for Hollowmere",
+            "Reminder: Reference letter request for Quinn Harper", "Recommendation Request"]
+    other = ["Access from a new location", "Letter of Recommendation Received for Quinn Harper",
+             "Thank you for submitting an online recommendation", "You have submitted your Letter of Recommendation"]
+    text = "Quinn Harper has named you as a reference. Please upload your letter of recommendation."
+    msgs = [{"id": s, "conversationId": s, "subject": s, "bodyPreview": text,
+             "from": {"emailAddress": {"address": "no-reply@portal.example.org"}},
+             "receivedDateTime": NOW.strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "internetMessageHeaders": [{"name": "Auto-Submitted", "value": "auto-generated"}]}
+            for s in asks + other]
+    assert {n["subject"] for n in pp.detect_needs_response(msgs, [])} == set(asks)
+
+
 if __name__ == "__main__":
     import pytest
 
