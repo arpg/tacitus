@@ -316,31 +316,93 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_the_colours_meet_wcag_aa_in_both_themes():
-    """Text 4.5:1 on every surface it sits on (WCAG AA), the status dots
-    3:1 on the panel; the white of a badge and the text of a primary
-    danger button are the colours the rules use."""
+    """Text 4.5:1 on every surface it sits on (WCAG AA), a mark 3:1 (the
+    status shapes, the strong line that edges an overlay and a calm row), a
+    hairline 1.25:1 on the ground; the text of a badge, of Needs you and of
+    a primary danger button are the colours the rules use, and every
+    field's hint is the grey."""
     css = read("app.css")
-    assert re.search(r"\.badge \{[^}]*\bcolor: #fff;", css)
+    assert re.search(r"\.badge \{[^}]*\bbackground: var\(--wait\); color: var\(--wait-text\);", css)
     assert ".btn.primary.danger { background: var(--danger); color: var(--accent-text); }" in css
-    assert "#text::placeholder { color: var(--muted); }" in css
+    assert "\n::placeholder, #text::placeholder { color: var(--muted); }" in css  # a browser's own grey fails on both grounds
     text = [("text", s) for s in ("bg", "panel", "own", "accent-soft", "hover", "code-bg")]
     text += [("muted", s) for s in ("bg", "panel", "own", "accent-soft", "hover", "code-bg")]
     text += [("accent", "bg"), ("accent", "panel"), ("accent", "own"), ("accent-text", "accent"),
-             ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("#ffffff", "badge")]
+             ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("danger", "hover")]
+    # The orange, as a word's ground and as a mark on the ground and the wash.
+    text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
     # The stickers (Needs you, Waiting, Working and Done), New topic, and the picked colour Everything.
     text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft"), ("panel", "text")]
-    for rule in (".st-needs_you { background: var(--accent); color: var(--accent-text);",
+    for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
                  "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
                  "#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
         assert rule in css, rule
+    marks = [(a, s) for a in ("ok", "warn", "border-strong", "u-calm") for s in ("panel", "hover")]
     for theme, v in _theme_colours().items():
         def ratio(a, b):
             return _contrast(v.get(a, a), v.get(b, b))
         low = [(a, b, round(ratio(a, b), 2)) for a, b in text if ratio(a, b) < 4.5]
-        low += [(a, "panel", round(ratio(a, "panel"), 2)) for a in ("ok", "warn") if ratio(a, "panel") < 3]
+        low += [(a, b, round(ratio(a, b), 2)) for a, b in marks if ratio(a, b) < 3]
+        # The hairline is the only edge of a field, a plain button, a card and a bubble: it still shows.
+        low += [("border", s, round(ratio("border", s), 2)) for s in ("bg", "panel") if ratio("border", s) < 1.25]
         assert not low, (theme, low)
+
+
+# What the orange marks, and nothing else: the number that waits, Needs you,
+# a row that is due soon or overdue, a card that waits for a tap (not a note
+# whose one button undoes what is done), and the one button of a locked card
+# that sends or creates (docs/webchat.md, One orange).
+WAITS = {".req:is(.u-soon, .u-overdue)", ".h-block:is(.u-soon, .u-overdue):hover", ".req-flag", ".st-needs_you", ".badge",
+         ".card:not([data-undo]):has(.card-actions, .answer-ctl)", ".w-card",
+         '.card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn'}
+
+
+def test_one_orange_one_ground_and_no_raised_box():
+    """The palette is one ground, one wash, one ink, one grey and one orange
+    in each theme: the orange is a token of its own that only the rules for
+    what waits on the owner read, every other name shares one of the other
+    values or is the one red, no rule blends two of them into a ninth (a
+    ring fades into nothing, a picked project takes its own colour), and no
+    box is raised by a shadow (an inset edge and a ring drawn with no blur
+    stay)."""
+    css = read("app.css")
+    rules = [(" ".join(sel.split()), body) for sel, body in re.findall(  # every rule, those inside an @media too
+        r"([^{}]+?)\s*\{([^{}]*)\}", re.sub(r"(?s)/\*.*?\*/", "", css[css.index("* { box-sizing"):]))]
+    assert {sel for sel, body in rules if "var(--wait" in body} == WAITS
+    assert "'data-undo': c.undo === true" in read("app.js")  # the bot's mark for a note that does not wait
+    mixes = re.findall(r"color-mix\(in srgb, ([^;]*?)\)[;,]", css)
+    assert len(mixes) == css.count("color-mix(") and all("transparent" in m or "--room-color" in m for m in mixes), mixes
+    assert "--shadow" not in css
+    for sel, body in rules:
+        for shadow in re.findall(r"box-shadow: ([^;]+);", body):
+            while "(" in shadow:  # a colour's own commas are not the list's
+                shadow = re.sub(r"\([^()]*\)", "", shadow)
+            for part in map(str.strip, shadow.split(",")):
+                assert part == "none" or part.startswith("inset ") or re.match(r"0 0 0 [\d.]+px ", part), (sel, part)
+    for theme, v in _theme_colours().items():
+        ground, wash, ink, grey = v["bg"], v["hover"], v["text"], v["muted"]
+        same = {"panel": ground, "accent-text": ground, "wait-text": ground, "accent": ink, "warn": ink, "warn-text": ink,
+                "ok": grey, "own": wash, "code-bg": wash, "accent-soft": wash, "warn-soft": wash, "u-calm": v["border-strong"]}
+        assert {k: v[k] for k in same} == same, theme
+        assert len(set(v.values())) == 8, (theme, sorted(set(v.values())))  # ground, wash, ink, grey, two lines, the orange, the red
+
+
+def test_a_main_button_answers_a_mouse_and_a_finger_in_both_themes():
+    """Under a mouse or a finger a main button's fill (the ink, the orange
+    or the red) lets the ground through by a step a person sees, and the
+    words on it keep 4.5:1. A filter that multiplies the fill leaves the
+    light theme's near black where it was."""
+    css = read("app.css")
+    fade = dict(re.findall(r"\.btn\.primary:(hover|active)[^{}]*\{ filter: opacity\(([.\d]+)\); \}", css))
+    assert set(fade) == {"hover", "active"}, fade
+    for theme, v in _theme_colours().items():
+        for k in map(float, fade.values()):
+            for fill, words in (("accent", "accent-text"), ("wait", "wait-text"), ("danger", "accent-text")):
+                over = "#" + "".join(f"{round(k * int(v[fill][i:i + 2], 16) + (1 - k) * int(v['bg'][i:i + 2], 16)):02x}"
+                                     for i in (1, 3, 5))
+                assert _contrast(over, v[fill]) >= 1.15 and _contrast(v[words], over) >= 4.5, (theme, fill, k, over)
 
 
 def test_the_service_worker_never_caches_the_api():

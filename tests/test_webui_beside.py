@@ -762,6 +762,11 @@ def test_a_file_dropped_on_home_is_given_and_its_receipt_comes_beside_home(app):
     expect(page).to_have_url(re.compile(re.escape(f"#/{quote(W.MAIN, safe='')}/{m['thread_key']}") + "$"))
     card = page.locator("#messages .card")
     expect(card).to_contain_text("Filed call.vtt under Harbor survey.")
+    # A note whose button undoes does not wait: its edge is not the orange. The question's is.
+    orange = """(e) => { const i = document.createElement('i'); i.style.color = 'var(--wait)'; e.append(i);
+        const c = getComputedStyle(i).color; i.remove(); return getComputedStyle(e).boxShadow.includes(c); }"""
+    expect(card).to_have_attribute("data-undo", "")
+    wait_for(lambda: card.evaluate(orange), equals=False)
     card.get_by_role("button", name="Wrong project").click()
     wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["filedrop_wrong"])
     page.evaluate(DROP, ["ask-dates.txt", "Two dates."])
@@ -769,6 +774,7 @@ def test_a_file_dropped_on_home_is_given_and_its_receipt_comes_beside_home(app):
     ask = page.locator("#messages .card", has_text="Which project is this file for?")
     expect(ask.locator(".card-actions button")).to_have_text(["Harbor survey", "Lab move", "No project"])
     expect(ask.locator("select")).to_be_visible()
+    wait_for(lambda: ask.evaluate(orange), equals=True)
     ask.get_by_role("button", name="Lab move").click()
     wait_for(lambda: [(c["action_id"], c["value"]) for c in stub.clicks][-1], equals=("filedrop_pick", {"f": 1, "p": "lab-move"}))
     assert not errors, errors

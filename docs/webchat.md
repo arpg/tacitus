@@ -815,8 +815,9 @@ reply, so the web chat leaves them out unless the owner asks.
 ## Status light
 
 A light in the app's top bar answers one question: is everything working
-right now. It is green while it is, yellow when something is degraded or
-will fix itself, red when something needs the owner, and never a debug
+right now. It is a quiet grey ring with a check while it is, a triangle
+in the ink when something is degraded or will fix itself, a red disc when
+something needs the owner (One orange), and never a debug
 surface: plain words first, the technical detail only when the owner
 opens it. It replaces the alerts that told of a state in Ask Tacitus.
 
@@ -840,7 +841,7 @@ flowchart LR
     resrec --> tick
     own --> tick
     tick --> grace{"Past its grace, where it has one?<br/>the local model: as long as its loads last here, 10 to 20 minutes"}
-    grace -->|yes| light["The light: green, yellow for warn, red for problem;<br/>a push for the conditions that push"]
+    grace -->|yes| light["The light: a grey check, a triangle for warn, a red disc for problem;<br/>a push for the conditions that push"]
     grace -->|"not yet"| quiet["Not shown yet"]
     light --> app["The web app's top bar;<br/>the plain words, what to do, the detail on a tap"]
     notices -.->|"stay until you mark each one read"| light
@@ -863,8 +864,8 @@ of a few words, one plain sentence, what the owner can do, since when,
 an action the app can offer where one exists, and a technical detail with
 the log lines of its part for the drill-down. The overall level is the
 worst condition's, `ok` with none; the line is "All good", the one
-condition's title, or "N things need a look". Red means the owner must
-act; what fixes itself or asks nothing of the owner is yellow. What to
+condition's title, or "N things need a look". The red disc means the owner must
+act; what fixes itself or asks nothing of the owner is the triangle. What to
 do is complete without the details: a step only someone at Tacitus's
 computer can take says so in plain words and ends "If someone set
 Tacitus up for you, ask them.", and the details hold the commands for
@@ -980,7 +981,7 @@ entries (`HISTORY_MAX`, the open ones always kept), newest first:
 - *The quiet mark.* `news` counts the entries that ended since the owner
   last opened the sheet (the store's `light_opened` mark), save notices he
   read himself: what came and went while he was away. The app puts a
-  small dot in the accent colour on the light (never a red badge) and
+  small dot in the ink on the light (never a badge, whose number is what waits) and
   says "N new in the history" in its label; opening the sheet sends
   `POST /api/status/seen` and the mark goes on every device.
 - A memory from before the history keeps its day of cleared rows as
@@ -1035,15 +1036,15 @@ he can answer (the housekeeping's).
 | A plugin whose files changed | `plugin_registry.alert_integrity_failures` | light |
 | The sealed-mail tripwire | `ghost_week.tripwire` | must read: red, a push once, Got it |
 | An outbound review where a protection did not hold | `scripts/outbound-review.py` | must read: red, a push once, Got it |
-| An outbound review with requests to look at | `scripts/outbound-review.py` | must read: yellow ("Web requests to check"), Got it; no push |
-| The persistence watch; an instruction file that a Codex run left | `scripts/persistence-digest.py`, `instruction_files.py` | must read: yellow, Got it; no push |
-| A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: yellow ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
-| Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a yellow condition where the eval switch is on |
+| An outbound review with requests to look at | `scripts/outbound-review.py` | must read: a warning ("Web requests to check"), Got it; no push |
+| The persistence watch; an instruction file that a Codex run left | `scripts/persistence-digest.py`, `instruction_files.py` | must read: a warning, Got it; no push |
+| A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: a warning ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
+| Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a warning condition where the eval switch is on |
 | Release tests that are not green, or that a usage limit stopped | `tests/release/run_release.py --alert` | a diagnostic (below); a run a usage limit stopped is "A self-test could not run", informational |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | a diagnostic (below) |
 | A closure signal that now closes or proposes | `closure_policy.py` | a diagnostic (below) |
 | The remote model's report | `mail_privacy.py report --post` | a diagnostic (below) |
-| The remote model's numbers past a limit | `mail_privacy.py report --post` | a history entry ("Your own AI needs a look"), yellow, in either mode |
+| The remote model's numbers past a limit | `mail_privacy.py report --post` | a history entry ("Your own AI needs a look"), a warning, in either mode |
 | The invite eval | `invite_eval.py --post` | a diagnostic (below) |
 | The night's housekeeping | `row_housekeeping.py` | a history entry ("Old items tidied") with the list in its Details; only its questions, which want his words, post in Ask Tacitus |
 | The daily tidy of old scratch files | `state_tidy.py` (the persistence digest's tick) | a history entry ("Old scratch files") with the counts in its Details, at most once a week and only when something can go or went |
@@ -1111,7 +1112,8 @@ it cannot know, with the Settings line's words ("Not connected since
 keyboard's focus, a tooltip says the line and the conditions. A press
 (a tap on a phone) opens the sheet, "How Tacitus is doing", docked to the
 bottom on a phone: the line and when it was checked, then a block per
-condition with its edge in the level's colour, its sentence, since when,
+condition with its edge in the level's colour (grey, the ink for a warning,
+red for a problem), its sentence, since when,
 what to do, its action (Connect posts its words in a new Ask Tacitus
 conversation, Open Models opens Settings), Got it on a notice, and
 Details folded, which reads the drill-down when opened and has Copy; then
@@ -1122,7 +1124,7 @@ the health room. The app asks for
 the status when it starts (where `/api/me` says `light`) and each time
 its stream opens, and redraws on each `light` event; a Details left open
 stays open through a redraw. `#/status` opens the sheet over the place
-the app shows. The welcome's third card says the light stays green while
+the app shows. The welcome's third card says the light stays grey while
 everything works.
 
 ## Home
@@ -3310,7 +3312,8 @@ file the plain line).
 ## One number
 
 A number in a badge means one thing: how many things wait on the owner,
-the items Today lists. Red is for that number alone.
+the items Today lists. The badge is orange, the colour that means one
+thing too (One orange, below).
 
 - **Today.** The line above the composer on a phone shows the
   whole count (`S.home.left`), and the page's title starts with the same
@@ -3332,6 +3335,44 @@ the items Today lists. Red is for that number alone.
 - **A thread's own line says it in words**, "3 new", with no badge.
 - **With Home off there is no Today.** The title counts the requests that
   wait for a tap (the DM's `waiting`), and the chips carry dots only.
+
+## One orange
+
+The app has one ground in each theme (near black in the dark one, paper
+in the light one), one wash a step from it (the owner's own bubble, a
+quoted body, a pressed row, a picked choice), one ink, one grey, a
+hairline and a stronger line for an edge that must be seen. Nothing is
+raised: no box casts a shadow, and a dialog, a sheet or a popover is the
+ground with the stronger line round it, over the dim. The stylesheet
+keeps its older names (`--panel`, `--own`, `--accent` and the rest) and
+gives them these few values; `tests/test_webui.py` holds the names to
+them and holds each pair to its contrast.
+
+**Orange means one thing: this waits on the owner.** Its own name is
+`--wait`, and only these read it:
+
+- the number in a badge (One number);
+- the Needs you sticker on a conversation's line;
+- the left edge of a Today row that is due soon or overdue, and the word
+  Soon or Overdue in an open item's header; a calm row's edge is grey;
+- the left edge of a card that has a button or an answer to give; a note
+  whose one button undoes what is done (the bot's `undo` mark) does not
+  wait, and its edge is grey;
+- the one button that sends or creates on a card with the lock (Action
+  requests): Send, Create, Publish. The welcome's sample card shows both.
+
+Everything else that was the accent is the ink: a link (underlined), a
+tab, Back, the focus ring, what is picked, a switch, a mention, a reply
+count, a new message's dot, the composer's Send, and every other main
+button (Save, Install, Update, Draft, Next), which is filled with the ink.
+A warning that does not wait on the owner is the ink with its word or its
+shape. Red is for a step that deletes (Archive, Delete, Remove) and for
+what failed (an error line, the light's red disc). A project's colour is
+data and stays: its square, the tint and ring of its picked chip, the
+line under the bar. No rule blends two of these into another colour, and
+a field's hint is the grey, never the browser's own. Under a mouse or a
+finger a filled button lets a tenth of the ground through, so the near
+black of the light theme answers as the cream of the dark one does.
 
 ## Unread
 
@@ -4443,8 +4484,8 @@ rows.
 
 The state of a conversation. Each thread's reply line, on its row,
 carries a sticker for the thread's `state` (from the thread rows
-and the `thread_state` event): "Needs you" filled in the accent,
-"Waiting" in amber, "Working" muted with a pulse (none under reduced
+and the `thread_state` event): "Needs you" filled in the orange (One
+orange), "Waiting" in the ink, "Working" muted with a pulse (none under reduced
 motion), "Done" muted with a check, nothing for `none`; the reason is the
 card's `title` and the sticker's `aria-label`; a stale state's sticker is
 muted and says how long it has waited ("Needs you · 9 days"), counted as
@@ -4547,7 +4588,7 @@ same picture, since the whole mark keeps inside the safe circle. The
 browser tab and the top bar show the SVG itself. The head carries the
 `apple-mobile-web-app-*` tags
 (status bar style `default`, so the clock stays readable in both themes),
-a `theme-color` per scheme matching the header, and a viewport with
+a `theme-color` per scheme matching the header (the ground), and a viewport with
 `viewport-fit=cover` and `interactive-widget=resizes-content`. The top
 bar, Home and the composer pad by `env(safe-area-inset-*)`.
 There are no startup images: `app.css`, the first stylesheet, paints the

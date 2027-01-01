@@ -1107,7 +1107,7 @@ function signinPart(msg) {
 // The bot says which: it sends `locked` on the card (action_requests.lock), and the app keeps no list of kinds.
 function renderCard(msg) {
   const c = msg.card || {};
-  const box = h('div', { class: 'card', 'data-kind': c.kind || '' });
+  const box = h('div', { class: 'card', 'data-kind': c.kind || '', 'data-undo': c.undo === true });
   const title = String(c.title || '').replace(/^\s*:(?:lock|locked):\s*/, '');
   const head = cardText(title || 'Confirm', 'card-title');
   if (c.locked === true) head.prepend(emojiNode('lock'), ' ');

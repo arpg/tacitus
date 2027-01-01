@@ -28,7 +28,7 @@ It notes `no_ea_calendar` ({"since", "last"}) in the same way while the
 scheduling preferences name no EA-Managed calendar at all. The light
 shows it only on a mode that needs the calendar (assistant,
 collaborator): a reviewer install, where the calendar is optional, is
-not yellow for good.
+not at a warning for good.
 
 The record is an owner file in the owner-private directory
 (`calendar-reads.json`), read and written through owner_trust: a file the

@@ -2941,7 +2941,7 @@ notices in the owner's store until he marks each one seen (Got it), in his own w
 chat only: a relayed session can read a notice's plain words and cannot mark it seen. These are: the
 sealed-mail tripwire and an outbound review where a protection did not hold (red, with
 a push), and an outbound review with requests to look at, the persistence watch and
-the preference-rule digest (yellow). Each also stays in the light's two-week history.
+the preference-rule digest (a warning). Each also stays in the light's two-week history.
 In debug mode the health room logs each post as written. When the light is not
 running, each one posts. The light reads what comes from the resident's space (the
 breakers, user-profile.json) as a condition in fixed words only. It shows a

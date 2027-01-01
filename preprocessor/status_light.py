@@ -592,7 +592,7 @@ def src_breakers(ctx: Ctx) -> list[Condition]:
             f"{int(b.get('failures') or 0)} failures in a row, {int(b.get('opens') or 0)} openings; "
             f"last error: {_error_kind(b.get('last_error'))}" for b in graph)
         out.append(Condition("mail-service", "warn", title, line,
-                             f"Nothing to do. {_brand.product()} keeps trying, and the light turns green when "
+                             f"Nothing to do. {_brand.product()} keeps trying, and the light clears when "
                              "Outlook answers again.", "graph", detail, since=began))
     for b in others:
         out.append(Condition(f"service:{b['service']}", "warn", "A service is not answering",

@@ -54,6 +54,7 @@ def test_the_welcome_shows_once_and_again_from_settings(app, size):
     expect(card.locator("h2")).to_have_text("Home and your projects")
     expect(card).to_contain_text("Home lists what waits for you, with the conversation beside it (on a phone, the bar "
                                  "at the bottom). A colour at the top shows one project: its list and its own conversation.")
+    expect(card).to_contain_text("The light at the top stays grey while everything works.")  # the colour it has
     expect(page.locator("#welcome-next")).to_have_text("Done")
     expect(page.locator("#welcome-skip")).to_be_hidden()
     page.click("#welcome-next")
