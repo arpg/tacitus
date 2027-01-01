@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, pick, project_row, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, pick, project_row, talk, stub_factory, wait_for,
 )
 from plain_words import JARGON  # noqa: E402
 
@@ -103,8 +103,8 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
 
 def test_no_new_project_in_a_mode_without_rooms(app):
     """The assistant mode has one chat and no project rooms: /api/me says
-    rooms false, the top bar has no colours and no Projects, and the box has
-    no project tag. With rooms, the tag's list offers New project."""
+    rooms false, and with no project the top row's control is a name that
+    cannot be pressed. With rooms, the Projects menu offers New project."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(rooms=False)
@@ -115,11 +115,10 @@ def test_no_new_project_in_a_mode_without_rooms(app):
     page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#all-rooms")).to_be_disabled()
     expect(page.locator("#talk-name")).to_have_text("Everything")
-    expect(page.locator("#tag")).to_be_hidden()
     page2, _stub2, _ = app(rooms=True)
     page2.wait_for_selector("html[data-placed]", state="attached")
-    page2.click("#tag")
-    expect(page2.locator("#tag-box").get_by_role("button", name="New project")).to_be_visible()
+    page2.click("#all-rooms")
+    expect(page2.locator("#explorer").get_by_role("button", name="New project")).to_be_visible()
     assert not errors, errors
 
 
@@ -131,9 +130,9 @@ def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(a
     page.wait_for_selector("html[data-placed]", state="attached")
     def open_new():
         if not page.evaluate("talkShown()"):
-            page.click("#thread > .bar")
-        page.click("#tag")
-        page.locator("#tag-box").get_by_role("button", name="New project").click()
+            talk(page)
+        page.click("#all-rooms")
+        page.click("#ex-new")
     open_new()
     dlg, name = page.locator("#room"), page.locator("#room-name")
     expect(dlg).to_be_visible()

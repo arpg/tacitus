@@ -18,7 +18,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
-from webui_browser import _request, app, browser, settled, pick, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import _request, app, browser, settled, pick, talk, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 PHONE = {"viewport": {"width": 382, "height": 678}, "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}}
 
@@ -27,7 +27,7 @@ def _talk(page):
     from playwright.sync_api import expect
     page.wait_for_selector("html[data-placed]", state="attached")
     if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar")
+        talk(page)
     expect(page.locator("#messages .trow").first).to_be_visible()
 
 

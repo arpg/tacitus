@@ -30,7 +30,7 @@ def _plain_room(stub):
 @pytest.mark.parametrize("width", list(WIDTHS))
 def test_a_project_room_is_named_by_its_project_wherever_the_app_names_it(app, width):
     """The Projects menu, Home narrowed to the project, the top row's control,
-    the box, the tag's list and a project's options show the project's name, as Home's
+    the box and a project's options show the project's name, as Home's
     items do; a room with no project shows its own name with no "ea-"."""
     from playwright.sync_api import expect
     import webui_stub_server as W
@@ -39,11 +39,8 @@ def test_a_project_room_is_named_by_its_project_wherever_the_app_names_it(app, w
     page.click("#all-rooms")
     expect(page.locator("#ex-list .ex-row .f-title")).to_have_text(["Everything", "Example project", "field-trip"])
     page.keyboard.press("Escape")
-    page.click("#tag")
-    expect(page.locator("#tag-box .sheet-item")).to_have_text(["No project", "Example project", "field-trip", "New project"])
-    page.locator("#tag-box").get_by_role("button", name="Example project").click()
-    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(page.locator("#talk-name")).to_have_text("Example project")
     page.goto(page.url.split("#")[0] + f"#/{PLAIN['id']}")
@@ -126,10 +123,6 @@ def test_a_row_says_when_its_thread_waits_on_the_owner_or_is_at_work(app, width,
     done = next(tk for (ch, tk), st in stub.states.items() if ch == W.MAIN and st["state"] == "done")
     stub.set_state(W.MAIN, done, "needs_you", reason="A new message asks for you.")
     expect(mark(done)).to_have_text("Needs you")
-    page.click("#talk-find")
-    page.fill("#talk-q", "nothing has these words")
-    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
-    page.fill("#talk-q", "")
     expect(page.locator("#messages .trow").first).to_be_visible()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     if width < 1000:

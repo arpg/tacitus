@@ -211,7 +211,7 @@ let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
 // A press on what a tap acts on (PRESS.of) holds what would draw it again: answers of calls, stream events and the timers
-// that draw (drawLater, talkSearchSoon) wait until its click has run. A browser drops the click of what is replaced
+// that draw (drawLater) wait until its click has run. A browser drops the click of what is replaced
 // between finger down and finger up, or gives it to what moved under the finger, so a Send tapped as news comes would
 // send nothing. A press that ends with no click (a scroll, a finger that slid off) lets go at once or PRESS.grace after,
 // and one never seen to end after PRESS.most.
@@ -1377,7 +1377,6 @@ function talkHead() {
   if (sq) ctl.dataset.room = place.id; else delete ctl.dataset.room;
   $('channel-back-name').textContent = room ? channelName(room) : backHash() === hashFor(S.channel) ? name : CHAT;
   $('thread').classList.toggle('in-thread', open);
-  if (open) $('recent').hidden = true; // Recent is the list's; drawRecent brings it back with the list
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
   $('thread').classList.toggle('away', away);
   const pj = $('thread-proj');
@@ -1391,7 +1390,6 @@ function talkHead() {
   }
   $('to-channel').hidden = !open;
   $('thread-title').hidden = !open;
-  $('talk-find').hidden = open || !S.channel;
   if (open && list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
   if (!S.item) whereAt(open ? $('thread-title').textContent || name : name);
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
@@ -1399,8 +1397,6 @@ function talkHead() {
   // Something new in the list the way back opens, beside the thread on screen.
   $('back-new').hidden = !open || !newIn(room ? S.pick : m && everyPlace(c) ? EVERY : S.channel, (ch, tk) => ch === S.channel && tk === S.thread);
   ctl.setAttribute('aria-label', `Project: ${here}${$('all-new').hidden ? '' : ', new messages'}`);
-  $('tag').hidden = open || !c || c.kind !== 'main' || !(rooms().length || roomsOn());
-  if (room && S.tag) setTag('');
 }
 
 // The channel's rows: each thread once, as its first message, then the cards in it that wait for a tap (so nothing
@@ -1427,7 +1423,7 @@ function threadRow(p) {
   }
   return h('div', { class: 'trow', 'data-channel': ch, 'data-thread': tk }, named ? h('p', { class: 'r-title' }, named) : null, head, ...cards.map((m) => S.nodes.get(m.id)), line);
 }
-// The channel on show: its loaded threads in order, filtered by the header's words, a button for earlier ones at the
+// The channel on show: its loaded threads in order, a button for earlier ones at the
 // top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
 // A list shows the threads from the oldest page read on (its `floor`): one older than that (a late reply in a thread no
 // page holds yet) waits for its page.
@@ -1443,49 +1439,23 @@ function markBack(box, m) {
   const el = rowEl(m.ch, m.tk), d = el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top - m.at : 0;
   if (Math.abs(d) <= DRIFT) box.scrollTop += d;
 }
-// The filter reads a thread's title, its first message and its latest reply as loaded; each word it does not find there
-// is looked up by the server's full-text index (the Find search), which reads every message of every thread, cards
-// included. A word counts when a message of the thread holds it, so the words of one thread may sit in different messages.
-const TALKQ = { hit: new Map(), timer: 0 }; // `${list}\n${word}` -> the tkeys of the threads with a message holding it
-function rowFits(key, terms, p) {
-  const hay = `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`, tk = tkey(p.channel || S.channel, threadOf(p));
-  return terms.every((t) => fits([t], hay) || (TALKQ.hit.get(`${key}\n${t}`) || new Set()).has(tk));
-}
-function talkSearchSoon() {
-  clearTimeout(TALKQ.timer);
-  TALKQ.timer = setTimeout(async () => {
-    const key = listKey(), q = $('talk-q').value;
-    for (const t of wordsOf(fold(q.trim()))) {
-      const id = `${key}\n${t}`;
-      if (TALKQ.hit.has(id)) continue;
-      let got = null;
-      try { got = await call('GET', `/search?q=${enc(t)}&limit=200${key === EVERY ? '' : `&channel=${enc(key)}`}`); } catch (e) { return; }
-      TALKQ.hit.set(id, new Set(((got || {}).results || []).map((r) => tkey(r.channel, r.thread_key))));
-      if ($('talk-q').value !== q) return; // the words changed; the newer look draws
-    }
-    unpressed(drawRows);
-  }, 200);
-}
 function drawRows() { if (S.halted || inThread()) return; // the refusal took the page, or an open thread has the pane
-  const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY, only = narrowed();
-  if (!th || th.loading) { drawRecent(); return; }
-  const terms = wordsOf(fold($('talk-q').value.trim()));
-  const rows = (only ? recents() : rowsRead(key).filter((p) => !every || everyRow(p))
-    .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0)))
-    .filter((p) => !terms.length || rowFits(key, terms, p));
-  const foot = box.scrollHeight - box.scrollTop, stick = !only && nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
+  const box = $('messages'), key = listKey(), th = S.threads.get(key), every = key === EVERY;
+  if (!th || th.loading) return;
+  const rows = rowsRead(key).filter((p) => !every || everyRow(p))
+    .sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0));
+  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom(), held = heldMsg(box), mark = stick ? null : viewMark(box);
   S.nodes = new Map();
   const first = (every || (chan(key) || {}).kind === 'main') && !th.list.length;
-  const kids = [th.more && !only ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier', earlierNew(key) ? newDot() : null) : null,
+  const kids = [th.more ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier', earlierNew(key) ? newDot() : null) : null,
     ...rows.map(threadRow),
-    rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean);
+    rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, 'Nothing here yet. Write below to start.')].filter(Boolean);
   const twin = held && S.nodes.get(held.dataset.id); // a card on a row a person is using stays as it is while unchanged
   if (twin && twin !== held && (held.matches(':has([data-acting])') || twin.dataset.at === held.dataset.at)) { twin.replaceWith(held); S.nodes.set(held.dataset.id, held); }
   keepField(box, () => patch(box, kids));
   box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
   if (mark) markBack(box, mark);
   talkHead();
-  drawRecent();
   readRowsSoon();
 }
 // A new install's first screen: what to type, and three asks to start from, the first-week tips' own (usage_tips.py).
@@ -1495,7 +1465,7 @@ const FIRST_ASKS = [['What is on ', h('b', {}, 'tomorrow'), '?'], ['Write a repl
   ['Find 30 minutes with ', h('b', {}, 'Alex'), ' next week.']];
 async function olderRows() {
   const ch = listKey(), th = S.threads.get(ch);
-  if (!th || !th.more || th.paging || narrowed()) return;
+  if (!th || !th.more || th.paging) return;
   th.paging = true;
   await loadThreads(ch, true);
   (S.threads.get(ch) || {}).paging = false;
@@ -1506,19 +1476,17 @@ function readRowsSoon() {
   clearTimeout(readRowsSoon.timer);
   readRowsSoon.timer = setTimeout(() => {
     if (inThread() || document.visibilityState !== 'visible' || !talkShown()) return;
-    for (const p of (narrowed() ? recents() : rowsRead(listKey())).filter((x) => !x.reply_count && !x.partial && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
+    for (const p of rowsRead(listKey()).filter((x) => !x.reply_count && !x.partial && countOf(tkey(x.channel || S.channel, threadOf(x)))).slice(0, 20)) {
       const ch = p.channel || S.channel;
       call('POST', `/channels/${enc(ch)}/threads/${enc(threadOf(p))}/read`, { upto: p.seq })
         .then((out) => { takeCounts(ch, out); redraw(); }, () => {});
     }
   }, 400);
 }
-// Recent (docs/webchat.md, Recent), one line above the box in Everything's list: the conversations the owner worked in,
-// his newest own act first, in the bot's order (GET /api/recent), so what the assistant does never moves one. Each is a
-// tap into its thread, with a dot for a new message; the row scrolls sideways. Its first button narrows the list to
-// those conversations in that order, and back.
+// Recent (docs/webchat.md, Recent): the conversations the owner worked in, his newest own act first, in the bot's order
+// (GET /api/recent), so what the assistant does never moves one. Find lists them first while nothing is typed. Read
+// once at the start and again after each event that may change the order.
 const recents = () => ((S.threads.get(RECENT) || {}).list || []).filter((p) => { const c = chan(p.channel); return Boolean(c) && !c.archived && !backstage(c); });
-const narrowed = () => Boolean(S.recentOnly) && listKey() === EVERY && recents().length > 0;
 async function loadRecent() {
   const asked = S.stateSeq;
   let rows;
@@ -1530,46 +1498,9 @@ async function loadRecent() {
     noteState(r.channel, r, asked);
     return newerReplies(r, old.find((p) => sameRow(p, r.channel, threadOf(r))));
   }) });
-  if (narrowed()) drawRows(); else drawRecent();
+  if ($('find') && $('find').open && !F.q) findDraw();
 }
 const recentSoon = () => { clearTimeout(S.recentTimer); S.recentTimer = setTimeout(() => unpressed(() => S.halted || loadRecent()), 150); };
-// While a finger is on the row, or it still rolls, it is not drawn again: no button changes place under a finger.
-const STRIP = { touch: false, timer: 0 };
-const stripRests = (ms) => { clearTimeout(STRIP.timer); STRIP.timer = setTimeout(() => { STRIP.timer = 0; if (!STRIP.touch) drawRecent(); }, ms); };
-function stripMoves() {
-  const on = (t, fn) => $('recent').addEventListener(t, fn, { passive: true });
-  on('touchstart', () => { STRIP.touch = true; });
-  ['touchend', 'touchcancel'].forEach((t) => on(t, () => { STRIP.touch = false; stripRests(300); }));
-  on('scroll', () => stripRests(300));
-}
-function drawRecent() {
-  const box = $('recent'), on = listKey() === EVERY && !inThread(), list = on ? recents() : [];
-  if (on && !S.threads.has(RECENT)) { S.threads.set(RECENT, { list: [] }); loadRecent(); }
-  if (on && !list.length) S.recentOnly = false;
-  if (!list.length) { box.hidden = true; return; }
-  if (!box.hidden && (STRIP.touch || STRIP.timer)) return;
-  const all = h('button', { type: 'button', id: 'recent-all', 'aria-pressed': String(Boolean(S.recentOnly)),
-    'aria-label': S.recentOnly ? 'Recent: show everything' : 'Recent: show only the conversations you worked in',
-    onclick: () => { S.recentOnly = !S.recentOnly; clearTimeout(STRIP.timer); STRIP.timer = 0; drawRows(); if (S.recentOnly) $('messages').scrollTop = 0; else toBottom(); } }, 'Recent');
-  const chips = list.map((p) => { const c = chan(p.channel), title = threadTitle(p);
-    return h('a', { class: 'rc' + (c.kind === 'room' ? ' room' : ''), href: hashFor(p.channel, threadOf(p)), css: c.color ? { '--room-color': c.color } : null,
-      title: c.kind === 'main' ? title : `${channelName(c)}: ${title}` }, h('span', {}, title), countOf(tkey(p.channel, threadOf(p))) ? newDot() : null); });
-  const at = box.scrollLeft, a = document.activeElement, had = box.contains(a) ? a.getAttribute('href') || a.id : '';
-  const kids = [all, ...chips], same = box.children.length === kids.length && kids.every((el, i) => el.isEqualNode(box.children[i]));
-  box.hidden = false;
-  if (same) return;
-  box.replaceChildren(...kids);
-  box.scrollLeft = at;
-  const back = had && kids.find((el) => (el.getAttribute('href') || el.id) === had);
-  if (back) back.focus({ preventScroll: true });
-}
-
-// The channel's header search: the words narrow its rows; Escape or an empty field puts the name back.
-function talkFind(on) {
-  $('thread').classList.toggle('searching', on);
-  $('talk-find').setAttribute('aria-expanded', String(on));
-  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; TALKQ.hit.clear(); drawRows(); }
-}
 
 /* -- Action requests: each request's card, opened in place on Home ----- */
 
@@ -2737,7 +2668,7 @@ function keepPlace(ch, tk) {
 }
 async function openChannel(ch, token, back = false) {
   const kind = (chan(ch) || {}).kind, key = listKey();
-  $('text').placeholder = S.tag && chan(S.tag) ? `Message ${channelName(chan(S.tag))}` : `Message ${kind === 'main' ? B.assistant : channelName(chan(ch))}`;
+  $('text').placeholder = `Message ${kind === 'main' ? B.assistant : channelName(chan(ch))}`;
   S.nodes = new Map();
   if (!S.threads.has(key) || S.threads.get(key).loading) {
     $('messages').replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
@@ -2848,13 +2779,12 @@ async function route() {
   else if (!inThread()) S.pick = projectRoom(c) ? ch : '';
   else if (S.pick && S.pick !== ch) S.pick = projectRoom(c) ? ch : '';
   if (kept !== S.pick) try { history.replaceState({ ...(history.state || {}), pick: S.pick }, ''); } catch { /* the pick lasts this page */ }
-  if (left && $('thread').classList.contains('searching')) talkFind(false);
   composerView();
   swapDraft();
   stateShown();
   talkHead();
   if (first || S.lens !== (lensRoom() || {}).id) {
-    S.lens = (lensRoom() || {}).id; S.recentOnly = false; S.todayScroll = 0;
+    S.lens = (lensRoom() || {}).id; S.todayScroll = 0;
     renderThreads(); $('thread-list').scrollTop = 0;
   }
   if (returning || S.returnToday) { S.returnToday = false; openToday(); }
@@ -3108,18 +3038,16 @@ function ingest(m, created = true, seq = 0) {
 }
 
 // The channel on show draws one row again (a new thread joins at the foot), the reading place kept. A row older than
-// the list's pages waits for its page, under Show earlier's dot (drawRows). What the owner writes in the box ends Recent's narrowing, so it shows.
+// the list's pages waits for its page, under Show earlier's dot (drawRows).
 function rowFor(p, mine) {
   const box = $('messages'), tk = threadOf(p), ch = p.channel || S.channel, th = S.threads.get(listKey()) || {};
   const old = rowEl(ch, tk);
-  if (narrowed()) { if (mine) S.recentOnly = false; drawRows(); if (mine) toBottom(); return; }
-  if ($('talk-q').value.trim() || (!old && box.querySelector('.empty'))) { drawRows(); return; }
+  if (!old && box.querySelector('.empty')) { drawRows(); return; }
   if (th.more && (p.seq || 0) < (th.floor || 0)) { drawRows(); return; }
   const stick = nearBottom(), el = threadRow(p);
   if (old) old.replaceWith(el); else box.append(el);
   if (stick || mine) toBottom();
   talkHead();
-  drawRecent();
 }
 
 // A message in a thread the list does not hold: read the thread so its
@@ -3356,7 +3284,7 @@ function sendNonce() {
   return (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 }
 
-// `to` sends elsewhere than the conversation on show ({ch, tk, from}: a tagged message, a move to a project), its words
+// `to` sends elsewhere than the conversation on show ({ch, tk, from}: a move to a project), its words
 // out of the composer's draft (`from`) as they go, the conversation it went to on show after.
 async function submit(build, text, files, to = null) {
   if (S.sending) return;
@@ -3371,7 +3299,7 @@ async function submit(build, text, files, to = null) {
     note('');
     if (m && m.id) ingest(m);
     if (m && m.suggest) { S.offers.set(tkey(ch, m.thread_key), m.suggest); drawSuggest(); }
-    // A message for a project (the tag, the move offer) shows that project's channel, its new thread at the foot; a
+    // A message moved to a project (the move offer) shows that project's channel, its new thread at the foot; a
     // message in a channel stays there, its row at the foot, where the reply line shows the answer coming.
     if (to && m && m.thread_key) goTo(hashFor(ch));
   } catch (e) {
@@ -3386,18 +3314,16 @@ async function submit(build, text, files, to = null) {
 // request; the bot posts the files in order in the conversation and
 // Tacitus reads them as one message. Away from home the relay takes at most
 // RELAY_MAX_BODY in a request, so larger files wait for the own network.
-// A message tagged with a project goes to that project's conversation (its room's newest topic), where its turn has
-// the project's context, and that conversation is on show after.
+// With a project picked the conversation on show is the project's, so the message goes there.
 async function send() {
   // A pairing link signs a browser in: it opens there and is never sent (the bot refuses it as well, and ends its code).
   if (/(?:#|%23)tp=[\w-]{16,}/i.test($('text').value)) { note('Not sent: this holds a pairing link. Open the link in the browser to pair. Never send it in the chat.'); return; }
   if (S.editing) return saveEdit();
   const text = $('text').value, files = [...S.pending];
   if (!text.trim() && !files.length) return;
-  const n = sendNonce(), to = S.tag ? await topicIn(S.tag, S.draftAt) : null;
-  if (to) setTag('');
+  const n = sendNonce();
   if (!files.length) {
-    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files, to);
+    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files);
     return;
   }
   const total = files.reduce((sum, f) => sum + f.size, 0);
@@ -3415,61 +3341,16 @@ async function send() {
     if (tk) fd.append('thread_key', tk);
     fd.append('nonce', n);
     return call('POST', `/channels/${enc(ch)}/files`, fd);
-  }, text, files, to);
+  }, text, files);
 }
 
 // A project's channel: a message sent there starts a thread of its own (`from`: the draft the words leave).
 const topicIn = async (ch, from) => ({ ch, tk: null, from });
 
-/* -- The project tag, and the bot's offer to move a topic --------------- */
+/* -- The bot's offer to move a topic --------------------------------- */
 
-// The tag beside the box (in the EA channel's conversation): the projects' colours to pick from (a search box once
-// there are many), No project (the default) and New project, which asks the bot for a room as New project always did.
+// Whether the bot makes project rooms: New project shows only then.
 const roomsOn = () => Boolean(S.me && S.me.rooms !== false && mainChannel());
-function setTag(id) {
-  S.tag = id;
-  const c = chan(id), b = $('tag');
-  if (POP.open && POP.open.from === b) popClose(false);
-  $('tag-box').hidden = true;
-  b.setAttribute('aria-expanded', 'false');
-  b.classList.toggle('on', Boolean(c));
-  b.style.setProperty('--room-color', (c && c.color) || '');
-  b.setAttribute('aria-label', c ? `Project: ${channelName(c)}. Change it` : 'Project: none. Pick one');
-  b.title = c ? channelName(c) : '';
-  $('text').placeholder = c ? `Message ${channelName(c)}` : (chan(S.channel) || {}).kind === 'main' ? `Message ${B.assistant}` : $('text').placeholder;
-}
-function tagPick() {
-  const box = $('tag-box');
-  if (!box.hidden) { popClose(); return; }
-  popOpen({ from: $('tag'), dim: true, inside: (t) => box.contains(t), close: () => {
-    box.hidden = true; $('tag').setAttribute('aria-expanded', 'false'); } });
-  const q = h('input', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', autocomplete: 'off' });
-  const pick = (c) => h('button', { type: 'button', class: 'sheet-item' + (c ? ' room' : '') + (c && c.id === S.tag ? ' on' : ''), 'aria-pressed': String((c ? c.id : '') === S.tag),
-    css: c && c.color ? { '--room-color': c.color } : null, onclick: () => { setTag(c ? c.id : ''); $('text').focus(); } }, c ? channelName(c) : 'No project');
-  const list = h('div', { class: 'tag-list' });
-  const draw = () => list.replaceChildren(pick(null), ...rooms().filter((c) => fits(wordsOf(fold(q.value.trim())), channelName(c)) || !q.value.trim()).map(pick),
-    ...(roomsOn() ? [h('button', { type: 'button', class: 'sheet-item', onclick: () => { setTag(S.tag); newProject(); } }, 'New project')] : []));
-  q.addEventListener('input', draw);
-  draw();
-  box.replaceChildren(...[h('p', { class: 'h-label' }, 'Send this to a project'), rooms().length > 6 ? q : null, list].filter(Boolean));
-  box.hidden = false;
-  fitTag();
-  $('tag').setAttribute('aria-expanded', 'true');
-  (rooms().length > 6 ? q : list.querySelector('[aria-pressed="true"]') || list.firstChild).focus();
-}
-
-// The tag's list never runs past what the screen shows above the box: the conversation's header, or the keyboard's
-// visual viewport; its list scrolls under the search field. Where that leaves too little (the keyboard up on a short
-// screen) it covers the dimmed header whole, never half of it.
-function fitTag() {
-  const box = $('tag-box'), vv = window.visualViewport;
-  if (box.hidden) return;
-  const floor = $('composer').getBoundingClientRect().top, bar = $('thread').querySelector('.bar').getBoundingClientRect();
-  const over = floor - bar.bottom < 180; // too little room under the header: the list covers all of it, edge to edge
-  box.classList.toggle('over', over);
-  const top = Math.max(over ? $('thread').getBoundingClientRect().top : bar.bottom, vv && vv.offsetTop > 0 ? vv.offsetTop : 0);
-  box.style.setProperty('--pop-room', `${Math.round($('composer').getBoundingClientRect().top - top)}px`);
-}
 
 // The bot's offer under a new topic whose words name a project with a room (the answer's `suggest`): Move this sends
 // the topic's first words to that project's conversation, where the turn has its context; Not now leaves it.
@@ -3489,31 +3370,20 @@ function drawSuggest() {
 
 /* -- Popovers, menus and dialogs: how each lets go (docs/webchat.md, Popovers) -- */
 
-// One popover or menu open at a time (Earlier, the project tag's list, a message's options, an answer's days): a click
-// or a tap outside it, Escape, or opening another closes it, and the focus goes back to the control that opened it (its
-// copy, when a redraw replaced it). One drawn over the conversation dims the rest of the screen, so its edge is plain and
-// a tap on the dim only closes it. `p`: {inside(node), close(), from, dim}.
+// One popover or menu open at a time (Earlier, a message's options, an answer's days): a click or a tap outside it,
+// Escape, or opening another closes it, and the focus goes back to the control that opened it (its copy, when a
+// redraw replaced it). `p`: {inside(node), close(), from}.
 const POP = { open: null };
 const keyOfEl = (el) => (!el ? '' : el.id ? `#${CSS.escape(el.id)}` : el.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : '');
 const backTo = (el, key) => { const to = el && el.isConnected ? el : key && document.querySelector(key); if (to) to.focus({ preventScroll: true }); };
 function popOpen(p) {
   if (POP.open) popClose(false);
   POP.open = { ...p, key: keyOfEl(p.from) };
-  document.body.classList.toggle('popped', Boolean(p.dim));
-  ['scrim', 'talk-scrim'].forEach((id) => { $(id).hidden = !p.dim; });
-  fitScrim();
-}
-// The conversation's header stays live over the dim: the popover hangs from it, and its buttons still answer.
-function fitScrim() {
-  if ($('talk-scrim').hidden) return;
-  $('talk-scrim').style.top = `${Math.round($('thread').querySelector('.bar').getBoundingClientRect().bottom - $('thread').getBoundingClientRect().top)}px`;
 }
 function popClose(refocus = true) {
   const p = POP.open;
   if (!p) return;
   POP.open = null;
-  document.body.classList.remove('popped');
-  ['scrim', 'talk-scrim'].forEach((id) => { $(id).hidden = true; });
   p.close();
   if (refocus) backTo(p.from, p.key);
 }
@@ -3527,9 +3397,7 @@ function popovers() {
   document.addEventListener('click', (e) => {
     if (!down || !outside(e.target)) return;
     down = null;
-    const scrim = e.target.classList.contains('scrim');
-    if (scrim) { e.preventDefault(); e.stopPropagation(); }
-    popClose(scrim || !e.target.closest('button, a[href], input, textarea, select, summary, label, [tabindex]'));
+    popClose(!e.target.closest('button, a[href], input, textarea, select, summary, label, [tabindex]'));
   }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && POP.open && !document.querySelector('dialog[open]')) { e.preventDefault(); popClose(); }
@@ -3675,7 +3543,7 @@ function openStrip(el, keyboard) {
   document.body.append(strip);
   // Above the message when there is room under the header, else below it, inside what the screen shows of the conversation.
   const r = el.getBoundingClientRect(), s = strip.getBoundingClientRect();
-  const floor = $('thread').querySelector('.bar').getBoundingClientRect().bottom + 8, pane = $('thread').getBoundingClientRect();
+  const floor = $('messages').getBoundingClientRect().top + 8, pane = $('thread').getBoundingClientRect();
   const vv = window.visualViewport, foot = vv && vv.height > 0 ? Math.min(innerHeight, vv.offsetTop + vv.height) : innerHeight; // above a keyboard
   const top = r.top - s.height - 8 >= floor ? r.top - s.height - 8 : Math.min(r.bottom + 8, foot - s.height - 8);
   strip.style.top = `${Math.max(8, top)}px`;
@@ -3853,6 +3721,7 @@ function findGo(r) {
 }
 
 function openFind() {
+  if (!S.threads.has(RECENT)) loadRecent(); // the read at the start failed
   if (!$('find')) {
     const field = h('input', { id: 'find-q', type: 'search', placeholder: 'Find a place, a to-do, a person or a message', autocomplete: 'off', spellcheck: 'false',
       enterkeyhint: 'go', 'aria-label': 'Find or ask', role: 'combobox', 'aria-controls': 'find-list', 'aria-expanded': 'true' });
@@ -4212,8 +4081,6 @@ function shape() {
   if (side !== b.contains('side')) { b.toggle('side', side); if (S.ready) placeToday(); }
   const full = wasKeyboard && Boolean(lastField && $('thread').contains(lastField)) || !docked() && Boolean(S.item);
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full]].forEach(([c, on]) => b.toggle(c, on));
-  fitTag();
-  fitScrim();
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -6457,6 +6324,7 @@ async function boot() {
   S.queue.splice(0).forEach(([t, d, s]) => apply(t, d, s));
   renderChannels();
   route();
+  recentSoon();
   loadRequests(); // the cards Home's items open in place
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden);
   if (dg && homeOn()) loadThreads(dg.id); // To read
@@ -6504,13 +6372,9 @@ async function init() {
   });
   $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goBack(backHash()));
-  $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
-  $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });
-  $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
   $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());
   $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
-  $('tag').addEventListener('click', tagPick);
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });
   $('to-claude').addEventListener('click', toClaude);
   $('light-nav').addEventListener('click', openStatus);
@@ -6607,7 +6471,6 @@ async function init() {
   });
   popovers();
   dialogs();
-  stripMoves();
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); recentSoon(); if (todayVisible()) enterHome(); else loadHome(); }

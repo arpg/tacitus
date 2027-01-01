@@ -660,6 +660,24 @@ def test_the_teaching_copy_is_plain():
     assert "`open a room for ${name}`" in teach  # the bot's own words for it (ea-chat-bot.py, _ROOM_VERB)
 
 
+def test_the_chips_the_tag_the_strip_and_the_list_s_filter_are_gone():
+    """One top row and one menu (docs/webchat.md, One top row): the page
+    holds no row of chips, no brand link, no Chat tab, no project tag, no
+    Recent strip, no filter of the list and no scrim, and the script none
+    of the code that drew them. Recent itself stays, read at the start."""
+    html, js, css = read("index.html"), read("app.js"), read("app.css")
+    for gone in ('id="chips"', 'id="channel-list"', 'class="brand"', 'id="to-main"', 'id="tag"', 'id="tag-box"', 'id="recent"',
+                 'id="talk-q"', 'id="talk-find"', 'class="scrim"'):
+        assert gone not in html, gone
+    for gone in ("chipOrder", "wordFit", "tagPick", "setTag", "fitTag", "fitScrim", "drawRecent", "stripMoves", "recentOnly", "talkFind",
+                 "talkSearchSoon", "TALKQ", "S.tag", "newRooms"):
+        assert gone not in js, gone
+    for gone in ("#chips", "#channel-list", "#tag", "#recent", "#talk-q", "#talk-find", ".scrim", "body.popped"):
+        assert gone not in css, gone
+    assert 'id="all-rooms" aria-haspopup="dialog" aria-label="Project: Everything" disabled><span id="talk-name">Everything</span>' in html
+    assert "  route();\n  recentSoon();\n" in js and "if (!S.threads.has(RECENT)) loadRecent(); // the read at the start failed" in js
+
+
 # A regex literal may follow these characters or words; after anything else a slash divides.
 _REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
 

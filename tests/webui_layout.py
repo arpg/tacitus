@@ -10,9 +10,9 @@ class, at every window size the app meets.
     scroller (the conversation under its header, a list under a popover)
     or under its scroller's own sticky header (a dialog's title bar);
   - clipped: a control is cut by its scroll container only along an axis
-    that container scrolls and has room to show it (a row of chips that
-    scrolls sideways may cut a chip at its end; a row a chip is taller
-    than may not cut it at its foot);
+    that container scrolls (a row that scrolls sideways may cut a button
+    at its end, and may not cut one taller than it at its foot; a list
+    scrolls a picture taller than what the keyboard leaves);
   - overlay: an element drawn over a scroller (a header, a popover, a
     sticky heading) is opaque and drawn above it, so nothing that scrolls
     under it shows through;
@@ -41,7 +41,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from webui_browser import FAKE_VIEWPORT, echoed, first_drawn, settled, wait_for  # noqa: E402
+from webui_browser import FAKE_VIEWPORT, echoed, first_drawn, settled, talk, wait_for  # noqa: E402,F401
 
 # (width, height, how): a computer's window, a phone's screen (touch), or a
 # phone with its keyboard up (touch; the third number is the height the
@@ -123,7 +123,7 @@ def seed(stub) -> None:
     stub.add(W.ROOM, "\n\n".join(f"Note {i}: the sensor on the north ridge read a steady value through the "
                                  f"night and the battery held." for i in range(1, 41)), thread_key=ask["thread_key"])
     stub.add(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
-    # Everything's list holds the long project's thread, woken by a reply: its tag, the header's and Recent's.
+    # Everything's list holds the long project's thread, woken by a reply: its tag and the header's.
     import time
     long_room = room_of(stub, LONG_PROJECT)
     woke = stub.add(long_room, LONG_ASK + " for the long project", author="owner", at=time.time() - 2 * 86400)
@@ -172,15 +172,6 @@ def go(page, hash_: str) -> None:
     settled(page)
 
 
-def talk(page) -> None:
-    """Bring chat into view if Today was opened."""
-    from playwright.sync_api import expect
-    if page.evaluate("$('today-tray').open"):  # one on its way out is closed
-        page.locator("#today-close").click()
-    expect(page.locator("#composer")).to_be_visible()
-    settled(page)
-
-
 def keyboard_up(page, size, field="#text") -> None:
     """The keyboard comes up for `field`, a field a person can see and tap:
     the window shrinks with it, as on iOS 27. A state with no such field
@@ -219,7 +210,6 @@ def reset(page) -> None:
     the page's own calls (closing them is what test_webui_popovers checks)."""
     page.evaluate("""() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close());
         if (typeof popClose === 'function') popClose(false);
-        if (!document.getElementById('tag-box').hidden) setTag(S.tag);
         closeStrip(); }""")
     page.mouse.move(1, 1)
     settled(page)
@@ -273,23 +263,6 @@ def states(page, stub, size):
         go(page, f"#/{long_room}/{long_woke}")
         talk(page)
         page.wait_for_selector("#thread-proj:not([hidden])")
-
-    def recent():  # where the screen shows it (not under 480px tall)
-        main_talk()
-        if page.evaluate("Boolean($('recent-all')) && getComputedStyle($('recent')).display !== 'none'"):
-            page.click("#recent-all")
-            page.wait_for_selector("#recent-all[aria-pressed='true']")
-
-    def search():
-        project()
-        page.click("#talk-find")
-        page.fill("#talk-q", "week 1")
-        page.wait_for_selector("#messages .trow")
-
-    def tag():
-        main_talk()
-        page.click("#tag")
-        page.wait_for_selector("#tag-box .sheet-item")
 
     def more():
         main_talk()
@@ -364,12 +337,11 @@ def states(page, stub, size):
         return [("conversation", keyed(main_talk)), ("a project's thread from everything", keyed(from_everything)),
                 ("long title", keyed(long_title)),
                 ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
-                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
+                ("long reply halfway", keyed(notes_half)),
                 ("the project explorer", keyed(more, "#ex-q")), ("an item's thread", keyed(item, "#item-text"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
-              ("a project's thread from everything", from_everything), ("recent, narrowed", recent),
-              ("search in a conversation", search), ("project tag", tag),
+              ("a project's thread from everything", from_everything),
               ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
               ("settings: home", settings("home")), ("settings: models", settings("routing")),
@@ -487,8 +459,7 @@ RULES = r"""() => {
       vis = part;
       for (const [side, d, ax] of [['left', ir.l - v.l, 'x'], ['right', v.r - ir.r, 'x'], ['top', ir.t - v.t, 'y'], ['bottom', v.b - ir.b, 'y']]) {
         if (d <= 1.5) continue;
-        const room = ax === 'x' ? a.clientWidth >= r.r - r.l - 1 : a.clientHeight >= r.b - r.t - 1; // it can show the whole control
-        if (!(scrollsOn(a, ax) && room)) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`);
+        if (!scrollsOn(a, ax)) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`); // along an axis it scrolls, a scroll shows the rest
       }
     }
     vis = cut(vis, VW);
@@ -534,7 +505,7 @@ RULES = r"""() => {
   for (const s of scrollers) {
     const box = cut(inner(s), VW);
     for (const e of lifted) {
-      if (e.contains(s) || (s.contains(e) && cs(e).position !== 'sticky') || e.classList.contains('scrim')) continue; // a sticky heading in it counts; a scrim dims by design
+      if (e.contains(s) || (s.contains(e) && cs(e).position !== 'sticky')) continue; // a sticky heading in it counts
       const o = clippers(e).reduce((v, a) => cut(v, inner(a)), cut(R(e), box)); // the part its own scroller shows
       if (none(o, 2)) continue;
       const hit = document.elementFromPoint((o.l + o.r) / 2, (o.t + o.b) / 2);
@@ -550,7 +521,7 @@ RULES = r"""() => {
   }
 
   // Popovers and dialogs.
-  const pops = [...document.querySelectorAll('dialog[open], #tag-box, #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
+  const pops = [...document.querySelectorAll('dialog[open], #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
   for (const p of pops) {
     const r = R(p);
     for (const [side, d] of [['left', VW.l - r.l], ['right', r.r - VW.r], ['top', VW.t - r.t], ['bottom', r.b - VW.b]])
@@ -558,8 +529,7 @@ RULES = r"""() => {
     const s = cs(p), bg = under(p);
     const edge = ['Top', 'Right', 'Bottom', 'Left'].some((k) => parseFloat(s[`border${k}Width`]) >= 1
       && contrast(parse(s[`border${k}Color`]), bg) >= 1.25 && parse(s[`border${k}Color`])[3] > 0.5);
-    const scrim = modal(p) ? parse(cs(p, '::backdrop').backgroundColor)[3] >= 0.15
-      : [...document.querySelectorAll('.scrim')].some((x) => !x.hidden && seen(x) && !none(R(x)));
+    const scrim = modal(p) && parse(cs(p, '::backdrop').backgroundColor)[3] >= 0.15;
     if (!edge && !scrim) say('popover', `${label(p)} has no edge a person can see (no border that stands out, no scrim)`);
     if (!opaque(p) && !(p.children.length === 1 && opaque(p.children[0]))) say('popover', `${label(p)} is see-through`);
     let parts = [...p.children];

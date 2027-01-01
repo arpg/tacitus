@@ -26,7 +26,6 @@
   --warn-soft: #e9e4d6;
   --u-calm: #7f7a68; /* a request's edge while nothing presses; soon and overdue take the orange */
   --scrim: rgba(27, 26, 22, .32);
-  --dim: rgba(27, 26, 22, .32); /* behind a popover */
   /* one radius scale: inline marks, controls, cards and bubbles, sheets */
   --r-s: 6px;
   --r-m: 10px;
@@ -61,7 +60,6 @@
     --warn-soft: #1a1915;
     --u-calm: #6e6a5a;
     --scrim: rgba(0, 0, 0, .6);
-    --dim: rgba(0, 0, 0, .6);
   }
 }
 
@@ -191,16 +189,15 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .icon:active, .btn:not(.primary):active { background: var(--hover); }
 .btn:active { transform: scale(.98); }
 .btn.primary:active { filter: opacity(.9); }
-:is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #all-rooms:active, #recent .rc:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
+:is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #all-rooms:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
 .trow:active:not(:has(:is(.card, button):active)) .rline { border-color: var(--border-strong); } /* on the page's own ground that tint is faint: the line's edge too */
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .t-heads { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
 .bar #thread-title { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; display: block; }
-/* The channel's header: a search that narrows its rows (talkFind). In a thread: a row back to the channel over the
-   thread's title, then Claude and Done. */
-#talk-q { display: none; flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
-#thread.searching #talk-q { display: block; } #thread.searching .t-heads { display: none; }
-#talk-find { color: var(--muted); } #thread.searching #talk-find { color: var(--accent); }
+/* A list has no header of its own: the top row names it. An open thread's header: a row back to the channel over
+   the thread's title, then Claude and Done. */
+#thread:not(.in-thread) > .bar { display: none; }
+body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); } /* the keyboard up: no top row over it */
 #to-channel { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; margin-left: -6px; padding: 0 6px 0 0; border: 0; border-radius: var(--r-s);
   background: none; color: var(--accent); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #to-channel[hidden] { display: none; } #to-channel svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -220,27 +217,14 @@ body.lensed #channel-back-name::before { content: ""; display: inline-block; wid
 .rline .r-new { margin-left: auto; color: var(--accent); font-weight: 600; }
 .empty.first { display: grid; gap: 8px; justify-items: start; max-width: 520px; margin: 24px auto; }
 /* Everything (docs/webchat.md, Everything): a row's project as a small tag in its first message's line; an open
-   thread's project in its header, a tap that picks it; Recent, one line above the box that scrolls sideways. */
+   thread's project in its header, a tap that picks it. */
 .r-proj { min-width: 0; max-width: 55%; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 #thread-proj { display: inline-flex; align-items: center; justify-self: start; min-width: 0; max-width: 100%; min-height: 28px; padding: 0 10px;
   border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none; }
 #thread-proj span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #thread-proj[hidden] { display: none; }
 #thread.away .t-heads { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } #thread.away #thread-title { grid-column: 1 / -1; }
-#recent { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; padding: 6px 8px 0; overflow: auto hidden; overscroll-behavior-x: contain;
-  scrollbar-width: thin; border-top: 1px solid var(--border); background: var(--panel); }
-#recent[hidden], body:is(.kb, .low) #recent { display: none; }
-#recent .rc, #recent-all { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border);
-  border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; }
-#recent .rc { max-width: 12em; } #recent .rc > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-#recent-all { color: var(--muted); font-weight: 600; } #recent-all[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-@media (pointer: coarse) { #recent { scrollbar-width: none; } #recent .rc, #recent-all, #thread-proj { min-height: 44px; } }
-/* A popover over the conversation dims the rest of the screen: the conversation under it, and Home and the top bar
-   beside it. A tap on the dim closes the popover (app.js, popOpen). */
-.scrim { background: var(--dim); }
-#scrim { position: fixed; inset: 0; z-index: 14; }
-#talk-scrim { position: absolute; inset: 0; z-index: 3; } /* from under the header (app.js, fitScrim) */
-body.popped #thread { z-index: 16; }
+@media (pointer: coarse) { #thread-proj { min-height: 44px; } }
 /* A narrow conversation (a pane beside Home under 460px wide, a phone): its name on a line of its own over its buttons. */
 @container talk (max-width: 459px) {
   #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
@@ -548,15 +532,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 /* Give a file: a drop on Home gives it to Tacitus; where there is no drag, a button at Home's top. */
 .give { display: none; justify-content: flex-start; margin: 0; padding: 0 4px; }
 @media (max-width: 899px), (hover: none) { .give { display: flex; } }
-/* The project tag beside the box: its colour once picked; its list over the box. The bot's offer to move a topic. */
-#tag { color: var(--muted); } #tag.on { color: var(--text); } #tag.on svg { fill: var(--room-color); }
-#tag-box { position: absolute; bottom: calc(100% + 4px); left: 8px; z-index: 5; display: flex; flex-direction: column; gap: 6px; width: min(calc(100% - 16px), 340px);
-  max-height: min(440px, calc(var(--pop-room, 50vh) - 8px - env(safe-area-inset-top))); /* the room above the box (app.js) */
-  padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); }
-#tag-box.over { left: 0; right: 0; width: auto; height: calc(var(--pop-room, 50vh) - 4px); max-height: none; border-width: 0 0 1px; border-radius: 0 0 var(--r-l) var(--r-l); } /* the whole header under it, edge to edge */
-#tag-box input { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
-#tag-box > * { flex: none; } #tag-box > .tag-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
-.tag-list { display: grid; gap: 4px; } .sheet-item.on { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The bot's offer to move a topic. */
 .suggest { max-width: 760px; margin: 12px auto 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
   border: 1px dashed var(--border-strong); border-radius: var(--r-l); color: var(--muted); font-size: 14px; }
 .suggest > span { flex: 1 1 12em; }
@@ -780,7 +756,6 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 
 @media (max-width: 599px) {
   #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
-  #thread:not(.in-thread) > .bar .t-heads { flex-basis: 0; }
   #messages { padding: 4px 8px 12px; }
   .msg { margin-top: 10px; }
   .card-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } /* each label above its value */
@@ -809,7 +784,6 @@ body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; 
 body.talk-full #thread-title { flex: 1; min-width: 0; } body.talk-full #thread-proj { flex: 0 1 auto; max-width: 35%; }
 html:has(> body.talk-full) { background: var(--panel); }
 body.kb #composer { padding-bottom: 8px; } /* the keyboard covers the home bar's inset */
-body:is(.kb, .low) #tag-box > .h-label { display: none; }
 @media (max-width: 559px) { body.kb.talk-full :is(#to-claude, #thread-state) { display: none; } } /* back once the keyboard is down */
 body.kb :is(#phone, #settings, #status, #room, #welcome, #modal, #room-menu, #file-sheet, #commute-sheet, #find, #explorer) {
   margin-block: max(8px, env(safe-area-inset-top)) auto; max-height: calc(var(--app-h, 100dvh) - 16px - env(safe-area-inset-top)); }

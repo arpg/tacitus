@@ -14,3 +14,18 @@
   field; on a computer it is a panel under the name. A project is now
   two taps away where its chip was one, and a long press or a right-click
   on a colour opens nothing: the three dots on its row do.
+- **A list has no header of its own, so it shows more.** The name at
+  the top left already says which list you see. On a phone the list of
+  conversations is now more than twice as tall.
+- **The project tag beside the message box is gone.** To write to a
+  project, pick the project first at the top left, then write: the box
+  says "Message" and the project's name. Words you typed under
+  Everything stay there and are back when you return. For a message
+  already sent under Everything, the offer "Move this to" the project
+  still comes under it. New project is in the Projects menu.
+- **The Recent strip above the message box is gone.** Before you type,
+  Find lists the newest five conversations you worked in, under the
+  places. The button that narrowed the list to them has no replacement.
+- **The list's own search is gone.** Find or ask searches every place at
+  once. It cannot be held to one project, and it shows five results of a
+  kind, or thirty when you pick one kind.

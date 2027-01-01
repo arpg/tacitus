@@ -2848,8 +2848,8 @@ the width. With the
 keyboard up, the chat composer sits at the foot of the visible viewport
 and the chat header fits on one row. The Today tray and dialogs fit in
 the space the keyboard leaves. Below 560 px, a topic's Claude and Done
-buttons return when the keyboard goes down. The project tag's list fits
-above the composer with its search field in view.
+buttons return when the keyboard goes down. With the keyboard up the
+top row is hidden, so the project is changed with the keyboard down.
 
 **One top row.** The top bar is one row at every width
 (`renderChannels`, `talkHead`): the control at its left, then Find or
@@ -2881,7 +2881,7 @@ Everything row counts all of them, and the project's Home line counts
 the rest (`waitingOut`). A project room shows its
 project's name (the store's, "Ocean sensors paper") wherever the app
 names it: the control, the box ("Message
-<project>"), the tag's list, the move offer, the Projects menu and Find, which finds
+<project>"), the move offer, the Projects menu and Find, which finds
 it by either name; a room with no project shows its own name with no
 `ea-`. A rename in its options is the project's rename too (the bot's
 `project_rename`), so the control and the menu take the typed name at once, and a new
@@ -2974,12 +2974,9 @@ with the new row at its foot, where the reply line shows the answer
 coming. There is no New topic and no Earlier: the channel's scroll is the
 history. Show earlier at the top, or the scroll reaching it, reads the
 threads before (50 at a time), the rows on screen kept where they were.
-The magnifier in the header opens a field that narrows the rows by their
-words (Escape puts the name back). A word counts at once when it is in a
-row's title, first message or newest reply; each word is also looked up
-through `GET /api/search`, which reads every message of every
-thread, cards included, for the place on show (up to 200 hits), so a word in
-the middle of a thread finds its row. Find or ask searches everything. A
+A list has no header of its own (the top row's control names it) and no
+filter of its own: Find or ask searches everything, every place at once,
+and shows five of each kind (30 under one kind). A
 reply in an old thread moves no row: the row stays at its first
 message's time, and its line and count change. A row whole on screen (a
 thread with no replies) is read once seen; a thread with replies is read
@@ -3022,8 +3019,8 @@ cards that wait on it, its reply line), and a project's row has the
 project's colour and name as a small tag by the first message's time; the
 EA channel's own rows have none. A reply in an old thread moves no row, so
 nothing jumps under the owner's eyes. The conversations the owner worked in
-are in **Recent**, one line above the box (Recent). It leaves with an open
-thread and with the keyboard up or a screen under 480px tall. The other way, Everything
+are **Recent** (Recent), which Find lists first with nothing typed; no
+strip of them stands above the box. The other way, Everything
 in order of the latest reply (Slack's Threads view), was tried and left: a
 row's time is its first message's, so the times on screen run out of
 order, a reply moves a row while the owner reads, and Back could not find
@@ -3035,9 +3032,8 @@ tap on it picks the project (the control, Home and its list), as its
 row in the Projects menu would. The row back reads the assistant's name and goes to Everything's
 list, where the row he opened is where it was on screen. The thread's box
 replies in it. Under Everything the box starts a thread in the EA channel
-("Message <assistant>"), or in the tagged project ("Message <project>")
-when the tag is set, which then shows that project's own list, as
-before.
+("Message <assistant>"); with a project picked the list is the project's
+own and the box starts a thread there ("Message <project>").
 
 **The picked colour is the page's own**, apart from the conversation on
 show (`S.pick`). A place names its own (a room picks its project, the EA
@@ -3083,17 +3079,17 @@ project) and the search. No number stands in it: the way back carries a
 dot when the list it opens has something new in another conversation (One
 number).
 
-**The project tag.** In the EA channel's conversation the box has a tag:
-its list holds No project (the default), each project, a search box once
-there are more than six, and New project (where the install opens rooms;
-it asks the bot "open a room for <name>", as New room always did). A
-tagged message starts a thread in that project's conversation, so its
-turn has the project's context as above; that conversation is on show
-after, the new thread's row at its foot, and the tag goes back to No
-project. The bot needs nothing new for it: the message is posted to the
-room's channel, as a message typed in the room is.
+**A message for a project** is written with the project picked: the box
+then says "Message <project>" and starts a thread in that project's
+conversation, so its turn has the project's context as above. The box
+has no project tag. Words typed under Everything stay in Everything's
+draft when a project is picked (each place keeps its own draft), and are
+back with Everything; a message already sent under Everything can move
+(the offer below). New project is in the Projects menu (where the
+install opens rooms; it asks the bot "open a room for <name>", as New
+room always did).
 
-**The offer to move a topic.** An untagged new topic in the EA channel
+**The offer to move a topic.** A new topic in the EA channel
 gets the same pack match as before, and the turn is unchanged. When the
 words name a project with an open room (the host's `project_hint`,
 `web_rooms.hint`: `match_projects` at the pack's threshold, and the room
@@ -3131,11 +3127,11 @@ puts the files in its box.
 | Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in the item's thread in chat, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
 | Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a project's options use. |
-| Recent | The conversation's rows, the newest by the box; the ones the owner worked in are one tap away in Recent, above the box. |
+| Recent | The conversation's rows, the newest by the box; the ones the owner worked in come first in Find with nothing typed. |
 | Ask Tacitus | The conversation beside Home. |
 | Needs you | Home's Answer needed items (one list); its Older shelf is Still open at Home's foot, where Done with the N conversations (two or more) marks each one done after one question, as the shelf's Done for all did. |
 | Rooms, Archived | The Projects menu, which the top row's control opens: every project, and the archived ones under Archived. |
-| New message, New room | The conversation's box starts a thread; New project in the Projects menu and in the tag's list. |
+| New message, New room | The conversation's box starts a thread; New project in the Projects menu. |
 | Mark all as read | Gone: Home is the one list of what needs the owner, and a dot marks what is new. |
 | The menu's width, the phone's tab bar | Gone. |
 | The install line at the menu's foot | The top of Home; Settings has its row too. |
@@ -3146,7 +3142,7 @@ routing targets where the bot needs them; nothing opens them by name.
 
 **What the old layout's controls became.** The long press on a thread
 card that marked it done: Done in the conversation's header, and Done on
-a conversation's item on Home. The thread filters: each row's mark, and the header's search.
+a conversation's item on Home. The thread filters: each row's mark, and Find or ask.
 Needs you's Older shelf and its Done for all: Still open, with Done with
 the N conversations. The digests' Mute: the menu on To read's heading.
 
@@ -3173,17 +3169,12 @@ as a place.
 
 Every popover, menu and dialog lets go the same way (`popOpen`,
 `popovers` and `dialogs` in app.js). One popover or menu is open at a
-time: the project tag's list, a message's options, a Home item's Later
+time: a message's options, a Home item's Later
 days or line, a card's day control. A click or a tap outside it
 closes it, Escape closes it, opening another (or a dialog) closes it, and
 the focus goes back to the control that opened it, or to its copy when a
-redraw replaced that control. The tag's list hangs over the
-conversation, so it dims the rest of the screen (`#scrim` over Home and
-the top bar, `#talk-scrim` over the conversation under its header): the
-popover's edge is plain, and a tap on the dim only closes it, it presses
-nothing under it. The tag's list
-stays under the header, or covers the whole dimmed header when the
-keyboard leaves too little room, never half of it.
+redraw replaced that control. No popover dims the page: only a dialog
+has a dimmed backdrop.
 
 A dialog (Projects, a project's options, To read's menu, Settings, Find or ask,
 New project, Add a device, a card's form) closes with a press on its
@@ -3381,8 +3372,7 @@ thing too (One orange, below).
   outside it (`waitingOut`). The top row's control carries no number.
 - **A new message is a small quiet dot, never a number**, and a screen
   reader reads it as "new messages": on the top row's control (something
-  new elsewhere), a row of the Projects menu, a Recent
-  button, a digest under To read, and on the way back from an open
+  new elsewhere), a row of the Projects menu, a digest under To read, and on the way back from an open
   conversation when another one in that list has something new (`newIn`). A
   muted place shows none.
 - **What is new below the rows read** puts the dot on Show earlier, which
@@ -3524,8 +3514,11 @@ least three days old (`--days`).
 ## Recent
 
 The conversations the owner worked in, his newest own act first
-(`WebStore.recent`, `GET /api/recent`), one line above the box in
-Everything's list (`drawRecent`).
+(`WebStore.recent`, `GET /api/recent`). The app reads the list once at
+its start (`recentSoon`, and again when Find opens if that read failed)
+and shows it in Find: with nothing typed, its conversations come first,
+in this order. There is no strip of them above the box, and no button
+that narrows the list to them.
 
 - **What counts.** The owner sent a message there (imported history counts
   by its own time), pressed a button on a card there, or set its answer
@@ -3548,14 +3541,6 @@ Everything's list (`drawRecent`).
 - **It is read again** after the owner's message, an `acted` event or a
   channel change on the stream, when the stream opens and when the page
   comes back into view.
-- **The row scrolls sideways** by touch, wheel or keyboard, and the page
-  does not. While a finger is on it, or it still rolls, it is not drawn
-  again; a redraw keeps its place and the focus. Each button has the
-  conversation's title, its project's colour and a dot for a new message.
-- **Its first button, Recent,** narrows the list to those conversations in
-  that order, and back. Each row there is a thread's row, so the time on
-  its reply line is the last message's. A message the owner sends from the
-  box ends the narrowing.
 - A row's title is the name the owner gave the conversation (`name this
   conversation`, kept as `name` in the session registry beside the
   default title, which a new session's first words replace; a name lasts
@@ -4575,8 +4560,8 @@ it, and the name at the top left picks one project). Next, a swipe or an arrow k
 moves; Skip, Done or Escape closes it, and closing it is what is kept.
 An example puts its words in the conversation's box with its name
 selected, so typing replaces it; it sends nothing. A new install's empty
-conversation shows what to type and three asks to start from. New project (in the Projects menu and in
-the tag's list, shown only in a mode with rooms) asks what the project is
+conversation shows what to type and three asks to start from. New project (in the Projects menu,
+shown only in a mode with rooms) asks what the project is
 called, says in one line what a project is for, refuses an empty name
 where it is typed, and posts `open a room for <name>` as the owner in a
 new thread in the EA channel: the bot answers there, and
@@ -4607,8 +4592,8 @@ selected. On a phone the box is the whole screen.
 A press shows. A touch screen has no hover, so what is under a finger
 answers while the finger is down: a button, an icon and a menu's row, and
 the things tapped most, which take the same pressed ground (`--hover`): a
-row of Today, of Find and of Projects, a colour that is not picked, a
-Recent button, and a conversation's row on its reply line, which shows
+row of Today, of Find and of Projects, the top row's control,
+and a conversation's row on its reply line, which shows
 its edge too since it lies on the page's own ground. Nothing changes at
 rest, and a press on a card or a button inside a row moves only that.
 

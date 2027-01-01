@@ -82,7 +82,6 @@ def _popovers(page, stub, size):
         page.click("#messages .msg >> nth=0 >> .msg-act")
 
     found = [
-        ("project tag", click("#tag", main_talk), "#tag-box:not([hidden])", "#tag", False),
         ("projects", click("#all-rooms", main_talk), "#explorer[open]", "#all-rooms", True),
         ("a project's options", options, "#room-menu[open]", "#all-rooms", True),
         ("to read's menu", click(".h-read-menu", home), "#room-menu[open]", ".h-read-menu", True),
@@ -160,8 +159,7 @@ def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
 @pytest.mark.parametrize("size", [(1187, 857, 0), (382, 678, 0)], ids=L.size_id)
 def test_opening_another_closes_the_first(app, size):
     """One popover at a time: an item's Later days open in its thread,
-    Projects closes them; the project tag open, Projects closes it; the
-    explorer open, nothing else is pressable."""
+    Projects closes them; the menu open, nothing else is pressable."""
     from playwright.sync_api import expect
     page, stub, errors = L.open_app(app, size)
     later = next(step for name, step, *_ in _popovers(page, stub, size) if name == "later in an item's thread")
@@ -171,14 +169,6 @@ def test_opening_another_closes_the_first(app, size):
     page.evaluate("$('all-rooms').click()")  # Projects, as a press reaches it
     expect(page.locator("#explorer")).to_be_visible()
     expect(days).to_have_count(0)
-    L.reset(page)
-    L.go(page, "#/")
-    L.talk(page)
-    page.evaluate("$('tag').click()")  # the tag, as a press reaches it
-    expect(page.locator("#tag-box")).to_be_visible()
-    page.evaluate("$('all-rooms').click()")
-    expect(page.locator("#explorer")).to_be_visible()
-    expect(page.locator("#tag-box")).to_be_hidden()
     assert not errors, errors
 
 

@@ -2,7 +2,7 @@
 conversation), as a person sees it: the top row with its control and the Projects menu,
 Home at the left and the one conversation beside it (on a phone, a bar at
 Home's foot that slides up), each project's own conversation and Home
-narrowed to it, Earlier and New topic, the project tag on a new message,
+narrowed to it, Earlier and New topic, a message in a picked project,
 the bot's offer to move a topic, a request's card opened in place on Home,
 To read, and a project's menu. At the owner's widths (382, 594, 669 and 951,
 a folded phone) and a computer's, in light and dark. Made-up data only."""
@@ -445,7 +445,6 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     talk_open(page)
     expect(page.locator("#messages .msg")).to_contain_text(["Project notes live here."])
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
-    expect(page.locator("#tag")).to_be_hidden()  # a message here is the project's already
     open_today(page)
     page.get_by_role("link", name="Show everything").click()
     expect(page.locator(".h-lens")).to_have_count(0)
@@ -495,81 +494,14 @@ def test_a_scheduling_thread_joins_everything_only_while_it_waits_off_the_stale_
     assert not errors, errors
 
 
-def test_the_header_search_finds_a_thread_by_a_word_of_a_message_between_its_first_and_last(app):
-    """#896: the filter reads a thread's title, first message and latest
-    reply as loaded and asks the server's index for the rest. "Tuesday" is
-    only in the weekly thread's middle message; a word in no message hides
-    every row; a word of the first message and one of the middle together
-    still find it."""
-    from playwright.sync_api import expect
-    import webui_stub_server as W
-    page, stub, errors = open_at(app, 1280)
-    talk_open(page)
-    rows = page.locator("#messages .trow")
-    weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")
-    page.click("#talk-find")
-    page.fill("#talk-q", "tuesday")
-    expect(rows).to_have_count(1)
-    expect(weekly).to_have_count(1)
-    page.fill("#talk-q", "monday tuesday")
-    expect(weekly).to_have_count(1)
-    page.fill("#talk-q", "tuesday zebra")
-    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
-    page.press("#talk-q", "Escape")
-    expect(rows.first).to_be_visible()
-    assert not errors, errors
-
-
-def test_the_header_search_reads_only_the_place_it_filters(app):
-    """#973: the filter asks the index for the place on show. A word that is
-    only in a middle message of a thread in another channel finds no row
-    here. The request carries the `channel` on show (none under Everything),
-    and the stub's search keeps to the `channel` it is given."""
-    from playwright.sync_api import expect
-    import webui_stub_server as W
-    page, stub, errors = open_at(app, 1280)
-    sched = next(m for m in stub.messages if m["channel"] == W.SCHED)
-    stub.add(W.SCHED, "The quokka window is Friday.", thread_key=sched["thread_key"])
-    stub.add(W.SCHED, "Nothing else to add.", thread_key=sched["thread_key"])
-    assert [m["channel"] for m in stub.search("quokka")] == [W.SCHED]
-    assert stub.search("quokka", channel=W.MAIN) == []
-    assert [m["channel"] for m in stub.search("quokka", channel=W.SCHED)] == [W.SCHED]
-    talk_open(page)
-    stub.owner_actions.clear()
-    page.click("#talk-find")
-    page.fill("#talk-q", "quokka")
-    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
-    expect(page.locator("#messages .trow")).to_have_count(0)
-
-    def asked():
-        return [a for a in stub.owner_actions if a["verb"] == "search" and a["q"] == "quokka"]
-    wait_for(lambda: asked())
-    wait_for(lambda: page.evaluate("TALKQ.hit.has(listKey() + \"\\n\" + \"quokka\")"))  # the index's answer is applied
-    expect(page.locator("#messages .trow")).to_have_count(0)
-    # Everything asks the index about every place: no `channel` on the request
-    assert [a["channel"] for a in asked()] == [None], asked()
-    # a channel on show asks for that channel alone
-    page.press("#talk-q", "Escape")
-    stub.owner_actions.clear()
-    pick(page, "Example project")
-    page.click("#talk-find")
-    page.fill("#talk-q", "quokka")
-    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
-    wait_for(lambda: asked())
-    wait_for(lambda: page.evaluate("TALKQ.hit.has(listKey() + \"\\n\" + \"quokka\")"))
-    expect(page.locator("#messages .trow")).to_have_count(0)
-    assert [a["channel"] for a in asked()] == [W.ROOM], asked()
-    assert not errors, errors
-
-
 @pytest.mark.parametrize("width", [382, 1280])
 def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread
     once, as its first message, oldest at the top and the newest by the box,
     with a reply line (how many replies, who wrote last, one line of it);
     under Everything the rooms' threads too, each with its project, and
-    Scheduling's only where they wait on the owner; the header's search
-    narrows the rows; a tap on a row opens its thread in the pane with a
+    Scheduling's only where they wait on the owner; the list has no
+    header of its own; a tap on a row opens its thread in the pane with a
     row back; the channel's box starts a thread, and a thread's box replies
     in it."""
     from playwright.sync_api import expect
@@ -591,11 +523,7 @@ def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
     expect(page.locator(f"#messages .trow[data-thread='{notes['thread_key']}'] .r-proj")).to_have_text("Example project")
     expect(weekly.locator(".r-proj")).to_have_count(0)  # the EA channel's own: no tag
-    page.click("#talk-find")
-    page.fill("#talk-q", "weekly plan")
-    expect(rows).to_have_count(1)
-    page.press("#talk-q", "Escape")
-    expect(rows).to_have_count(len(order))
+    expect(page.locator("#thread > .bar")).to_be_hidden()  # the top row names the list
     weekly.locator(".rline").click()
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
     expect(page.locator("#messages .msg")).to_have_count(3)
@@ -642,24 +570,21 @@ def test_a_reply_the_stream_brings_while_the_list_is_read_stays_on_its_row(app, 
 
 
 @pytest.mark.parametrize("width", [382, 1280])
-def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
-    """The tag beside the box sends a new message to a project's
-    conversation as a thread of its own, where its turn has the project's
-    context; that conversation is on show after, and the tag is back to No
-    project. New project asks the bot for a room."""
+def test_a_message_in_a_picked_project_goes_to_its_conversation(app, width):
+    """With a project picked the box sends to that project's conversation
+    as a thread of its own, where its turn has the project's context. Words
+    typed under Everything stay in Everything's draft: the project's box
+    is empty, and they are back with Everything. The box has no project
+    tag. New project, in the Projects menu, asks the bot for a room."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     talk_open(page)
-    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: none. Pick one")
-    page.click("#tag")
-    box = page.locator("#tag-box")
-    expect(box.get_by_role("button", name="New project")).to_be_visible()
-    expect(box.locator(".sheet-item")).to_have_text(["No project", "Example project", "New project"])
-    expect(box).not_to_contain_text("null")
-    box.get_by_role("button", name="Example project").click()
-    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: Example project. Change it")
+    expect(page.locator("#tag, #tag-box")).to_have_count(0)
+    page.fill("#text", "A thought for later")
+    pick(page, "Example project")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
+    expect(page.locator("#text")).to_have_value("")
     page.fill("#text", "Add the field notes to the paper")
     page.press("#text", "Enter")
     wait_for(lambda: stub.posts[-1], equals={"channel": W.ROOM, "text": "Add the field notes to the paper",
@@ -668,16 +593,16 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     expect(page.locator("#messages .trow").last).to_contain_text("Stub reply to: Add the field notes")
     expect(page.locator("#text")).to_have_value("")
     pick(page)
-    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: none. Pick one")
-    talk_open(page)
-    page.click("#tag")
-    page.locator("#tag-box").get_by_role("button", name="New project").click()
+    expect(page.locator("#text")).to_have_value("A thought for later")
+    page.click("#all-rooms")
+    page.click("#ex-new")
     expect(page.locator("#room")).to_be_visible()
     page.fill("#room-name", "Spring workshop")
     page.click("#room-open")
     wait_for(lambda: stub.posts[-1]["text"], equals="open a room for Spring workshop")
     expect(page.locator("#room")).to_be_hidden()
     wait_for(lambda: page.evaluate("S.channels.some((c) => channelName(c) === 'Spring workshop')"), 10)  # its project, once bound
+    talk_open(page)
     expect(project_row(page, name="Spring workshop")).to_be_visible()
     assert not errors, errors
 

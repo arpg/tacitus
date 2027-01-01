@@ -267,7 +267,7 @@ def open_thread(page, title):
     from playwright.sync_api import expect
     wait_for(lambda: page.evaluate("S.ready && S.placed"))
     if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar")
+        talk(page)
     at = page.evaluate("""(t) => inThread() ? -1 : [...document.querySelectorAll('#messages .trow')].findIndex((r) =>
         threadTitle(((S.threads.get(S.channel) || {}).list || []).find((p) => threadOf(p) === r.dataset.thread)).includes(t))""", title)
     if at >= 0:
@@ -283,6 +283,15 @@ def open_thread(page, title):
         page.evaluate("([c, k]) => goTo(hashFor(c, k))", key)
     expect(page.locator("#thread-title")).to_contain_text(title)
     page.wait_for_selector("#messages .msg")
+
+
+def talk(page) -> None:
+    """Bring chat into view if Today was opened."""
+    from playwright.sync_api import expect
+    if page.evaluate("$('today-tray').open"):  # one on its way out is closed
+        page.locator("#today-close").click()
+    expect(page.locator("#composer")).to_be_visible()
+    settled(page)
 
 
 def project_row(page, room=None, name=None):
@@ -313,7 +322,7 @@ def to_channel(page):
     from playwright.sync_api import expect
     wait_for(lambda: page.evaluate("S.ready && S.placed"))
     if not page.evaluate("talkShown()"):
-        page.click("#thread > .bar")
+        talk(page)
     if page.evaluate("inThread()"):
         page.click("#to-channel")
     expect(page.locator("#to-channel")).to_be_hidden()

@@ -58,9 +58,9 @@ def opened(app, sky, width=382, **ctx):
     return page, stub, errors
 
 
-# Where the conversation's header starts under the top of its pane, and everything drawn that the picture, the date, the
+# Where the conversation starts under the top of its pane, and everything drawn that the picture, the date, the
 # place label or the old words over chat were made of.
-OVER_CHAT = """() => { const t = $('thread').getBoundingClientRect(), b = document.querySelector('#thread > .bar').getBoundingClientRect();
+OVER_CHAT = """() => { const t = $('thread').getBoundingClientRect(), b = $('messages').getBoundingClientRect();
   return [Math.round(b.top - t.top), document.querySelectorAll('#chat-sky, .h-scene, .h-sky, .h-day, .h-hello.scene, .sky-words, #thread .h-fore, svg use[href*="sky"], svg use[href*="scenery"]').length]; }"""
 # Today's first words: the class of the first thing in its list's column, and whether the line ends above the count line.
 TOP = """() => { const main = document.querySelector('#thread-list .h-main'), f = main.querySelector('.h-fore'), c = main.querySelector('.h-count-head');

@@ -78,13 +78,13 @@ def test_with_nothing_typed_the_conversations_come_in_recents_order(app):
     import webui_stub_server as W
     page, stub, errors = app(**PHONE)
     page.wait_for_selector("html[data-placed]", state="attached")
-    base = page.url.split("#")[0]
+    base, reads = page.url.split("#")[0], stub.recent_gets
     page.goto("about:blank")
     page.goto(base + "#/" + W.ROOM)  # a fresh page on a project: its list is the first one the app reads
     expect(page.locator("#talk-name")).to_have_text("Example project")
-    pick(page)
+    wait_for(lambda: stub.recent_gets > reads)  # Recent is read at the start, whatever list is on show
     recent = ["Here is the figure.", "Draft a reply to the budget question from the example lab."]
-    expect(page.locator("#recent .rc")).to_have_text(recent)
+    wait_for(lambda: page.evaluate("recents().map(threadTitle)"), equals=recent)
     page.click("#search-open")
     found = page.locator("#find-list .f-conversations .f-title")
     for i, title in enumerate([*recent, "Project notes live here."]):  # then the project's own, the list read first
