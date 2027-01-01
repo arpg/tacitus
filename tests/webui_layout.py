@@ -174,7 +174,7 @@ def go(page, hash_: str) -> None:
 def talk(page) -> None:
     """Bring chat into view if Today was opened."""
     from playwright.sync_api import expect
-    if page.locator("#today-tray").is_visible():
+    if page.evaluate("$('today-tray').open"):  # one on its way out is closed
         page.locator("#today-close").click()
     expect(page.locator("#composer")).to_be_visible()
     settled(page)

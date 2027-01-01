@@ -810,11 +810,16 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   #today-peek:not([hidden]) { display: flex; }
   body.side #today-close { display: none; }
   body:is(.kb, .talk-full) #today-peek { display: none; }
-  #today-tray[open] { position: fixed; inset: auto 0 0; display: flex; width: 100%; max-width: none;
+  /* The tray slides up from the foot as it opens and back down as it closes; under a finger it follows (app.js, trayPull). */
+  #today-tray { position: fixed; inset: auto 0 0; width: 100%; max-width: none;
     height: min(calc(var(--app-h, 100dvh) * .8), 760px); max-height: none; margin: 0; padding: 0;
     border: 1px solid var(--border); border-bottom: 0; border-radius: var(--r-xl) var(--r-xl) 0 0;
-    background: var(--bg); color: var(--text); }
-  #today-tray::backdrop { background: rgba(16, 24, 40, .38); }
+    background: var(--bg); color: var(--text); z-index: 30; transform: translateY(100%); pointer-events: none;
+    transition: transform .3s var(--ease), overlay .3s allow-discrete, display .3s allow-discrete; }
+  #today-tray[open] { display: flex; transform: none; pointer-events: auto; }
+  #today-tray::backdrop { background: rgba(16, 24, 40, .38); opacity: 0; transition: opacity .3s var(--ease), overlay .3s allow-discrete, display .3s allow-discrete; }
+  #today-tray[open]::backdrop { opacity: calc(1 - var(--pull, 0)); } #today-tray.pull, #today-tray.pull::backdrop { transition: none; }
+  @starting-style { #today-tray[open] { transform: translateY(100%); } #today-tray[open]::backdrop { opacity: 0; } }
   #today-tray #threads { flex: 1; border: 0; }
   body.kb #today-tray[open] { height: var(--app-h, 100dvh); border-radius: 0; }
   #today-close { display: inline-flex; }

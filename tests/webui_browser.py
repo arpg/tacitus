@@ -697,13 +697,31 @@ def card_block(stub, card) -> dict:
 
 
 def open_today(page):
-    """Open the Today tray on a narrow screen."""
+    """Open the Today tray on a narrow screen (a tray on its way out is closed)."""
     from playwright.sync_api import expect
     if page.evaluate("!docked()"):
-        tray = page.locator("#today-tray")
-        if not tray.is_visible():
+        if not page.evaluate("$('today-tray').open"):
             page.locator("#today-peek").click()
-        expect(tray).to_be_visible()
+        expect(page.locator("#today-tray[open]")).to_be_visible()
+
+
+def finger(page):
+    """One finger on a touch screen, as the browser itself gets it: its
+    touch events, the page's own scroll under it and the click a tap ends
+    in. The answer's `touch(x, y)` puts it down, or moves it there when it
+    is down; `touch()` lifts it. Each step comes `ms` after the one before
+    on the events' own clock (a finger's moves come about 16 ms apart), so
+    a slow drag, a flick and a finger that rests before it lifts need no
+    sleep."""
+    cdp = page.context.new_cdp_session(page)
+    at = {"down": False, "t": time.time()}
+
+    def touch(x=None, y=None, ms=16):
+        kind = "touchEnd" if x is None else "touchMove" if at["down"] else "touchStart"
+        at.update(down=x is not None, t=(at["t"] if at["down"] else max(at["t"], time.time())) + ms / 1000)
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "timestamp": at["t"],
+                                              "touchPoints": [] if x is None else [{"x": x, "y": y}]})
+    return touch
 
 
 def open_item(page, ref):

@@ -1,0 +1,1 @@
++35  on a phone Today's tray follows the finger and slides: a pull on the line brings its top edge up under the finger, a drag down on its head or its list takes it down, letting go opens, closes or returns it, and every way in or out moves it in 0.3 s

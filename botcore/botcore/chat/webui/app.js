@@ -1811,13 +1811,43 @@ function drawPeek() {
   Object.assign(c, { hidden: !n, textContent: n ? String(n) : '' });
   $('today-peek-text').textContent = n ? `${n === 1 ? 'waits' : 'wait'} on you` : S.home ? 'Nothing waits on you' : 'Today'; // Today: not read yet
 }
-function peekPull() {
-  const peek = $('today-peek');
-  let from = null;
+// One finger's drag on `el`: its start, each move (which may take the touch from the browser's scroll) and its end or cancel.
+const onTouch = (el, start, move, end) => { el.addEventListener('touchstart', start, { passive: true }); el.addEventListener('touchmove', move, { passive: false });
+  ['touchend', 'touchcancel'].forEach((n) => el.addEventListener(n, end)); };
+// The tray follows the finger. The line pulled up brings the tray's top edge up under the finger; a drag down that starts
+// on the tray's head, or on its list at the top, takes it down. Let go, it opens when it is a quarter of the way up (it
+// closes when it is a quarter of the way down) or with a flick that way, and goes back where it was otherwise; the
+// stylesheet slides it there. With reduced motion nothing slides: a pull opens it at once.
+function trayPull() {
+  const tray = $('today-tray'), peek = $('today-peek'), calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let g = null; // the touch under way: from the line (up) or on the tray, where it began; once it pulls, the tray's height (h), how far down it is (off) and its speed (v)
+  const draw = (off) => { const on = off !== null && !calm.matches;
+    tray.classList.toggle('pull', on); tray.style.transform = on ? `translateY(${off}px)` : ''; tray.style.setProperty('--pull', on ? off / g.h : ''); };
+  const start = (up) => (e) => { const t = e.touches[0];
+    g = e.touches.length === 1 && (up || e.target.closest('#today-head') || $('thread-list').scrollTop <= 0) ? { up, x: t.clientX, y0: t.clientY, y: t.clientY, t: e.timeStamp, v: 0 } : null; };
+  const move = (e) => {
+    if (!g) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (!g.h) { // the first move says what the touch is: the line goes up, the tray goes down, and the list's own scroll is not ours
+      if (g.up ? y >= g.y0 : y - g.y0 <= Math.abs(x - g.x) || !e.cancelable) { if (!g.up) g = null; return; }
+      if (g.up) openToday();
+      tray.classList.add('pull'); // measured at rest, not on its way in
+      Object.assign(g, { h: tray.offsetHeight, top: g.up ? tray.getBoundingClientRect().top : g.y0 });
+    }
+    if (e.cancelable) e.preventDefault();
+    Object.assign(g, { off: Math.max(0, Math.min(g.h, y - g.top)), v: (y - g.y) / Math.max(1, e.timeStamp - g.t), y, t: e.timeStamp });
+    draw(g.off);
+  };
+  const end = (e) => {
+    const s = g, v = s && e.timeStamp - s.t <= 100 ? s.v : 0; // a finger that rested before it let go did not flick
+    g = null;
+    if (!s || !s.h) return;
+    draw(null);
+    if (!(e.type === 'touchend' ? (calm.matches && s.up) || v < -.3 || (v <= .3 && s.off < s.h * (s.up ? .75 : .25)) : !s.up)) closeToday();
+  };
   peek.addEventListener('click', openToday);
-  peek.addEventListener('touchstart', (e) => { from = e.touches[0].clientY; }, { passive: true });
-  peek.addEventListener('touchmove', (e) => { if (from !== null && from - e.touches[0].clientY > 24) { from = null; openToday(); } }, { passive: true });
-  peek.addEventListener('touchend', () => { from = null; }, { passive: true });
+  onTouch(peek, start(true), move, end);
+  onTouch(tray, start(false), move, end);
 }
 
 function closeToday() {
@@ -3592,7 +3622,7 @@ function dialogs() {
     });
     // The swipe: a finger that starts on a docked sheet scrolled to its top and goes 80px down, not sideways.
     const atTop = (t) => { for (let a = t; a && a !== d.parentElement; a = a.parentElement) if (a.scrollTop > 0) return false; return true; };
-    const start = (x, y, t) => { const r = d.getBoundingClientRect(); swipe = r.bottom >= innerHeight - 2 && r.top > 8 && atTop(t) ? { x, y } : null; };
+    const start = (x, y, t) => { const r = d.getBoundingClientRect(); swipe = d.id !== 'today-tray' && r.bottom >= innerHeight - 2 && r.top > 8 && atTop(t) ? { x, y } : null; }; // Today's tray follows the finger (trayPull)
     const end = (x, y) => { if (swipe && y - swipe.y > 80 && Math.abs(x - swipe.x) < y - swipe.y) d.close(); swipe = null; };
     d.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') start(e.clientX, e.clientY, e.target); });
     d.addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') end(e.clientX, e.clientY); });
@@ -6534,7 +6564,7 @@ async function init() {
   }, true));
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => { S.leaving = ''; if (!S.halted) route(); }); // a stopped app renders nothing
-  peekPull();
+  trayPull();
   $('today-close').addEventListener('click', closeToday);
   $('thread-list').addEventListener('scroll', () => {
     if (todayVisible()) S.todayScroll = $('thread-list').scrollTop;
