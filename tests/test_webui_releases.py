@@ -133,7 +133,7 @@ def test_the_worker_serves_its_checked_copy_while_the_proxy_answers_an_error(app
 def relay_bot_changed(tmp_path):
     """As relay_bot, with a relay whose copy of the app has a changed app.js."""
     copy = tmp_path / "relay-webui"
-    shutil.copytree(WEBUI, copy)  # the app's files and its folders (the sceneries)
+    shutil.copytree(WEBUI, copy)  # the app's files
     (copy / "app.js").write_bytes((WEBUI / "app.js").read_bytes() + b"\n// changed\n")
     yield from _relay_bot(tmp_path, copy)
 
@@ -143,7 +143,7 @@ def relay_bot_deploys(tmp_path):
     """As relay_bot, with a bot that serves and signs a copy of the app
     (`webui`) that a test changes, and signs again only when told."""
     copy = tmp_path / "bot-webui"
-    shutil.copytree(WEBUI, copy)  # the app's files and its folders (the sceneries)
+    shutil.copytree(WEBUI, copy)  # the app's files
     yield from _relay_bot(tmp_path, WEBUI, copy)
 
 

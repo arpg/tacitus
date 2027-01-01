@@ -72,7 +72,7 @@ def test_a_place_being_typed_stays_when_the_connection_moves(away_settings, focu
     if not focused:
         page.evaluate("document.activeElement.blur()")
     move()
-    expect(page.locator("#sky-matched")).to_have_text("Read 2")
+    expect(page.locator("#sky-following")).to_have_text("Read 2")
     expect(page.locator("#sky-name")).to_have_value("Typed place")
     expect(page.locator("#sky-lat")).to_have_value("1")
     if focused:

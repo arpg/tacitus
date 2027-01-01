@@ -582,13 +582,10 @@ SETTINGS: dict[str, Spec] = {
     "reply.ladder": Spec("ladder", "ledger", "REPLY_LADDER", "",
                          "days before a reply is drafted, named in the briefing, and ranked with "
                          "the day's work"),
-    # The sky on Home (sky.py): how long the place "Where am I?" set holds, and how
-    # Match my place picks the scenery (sky.scenery_for).
+    # The forecast line on Today (sky.py): how long the place "Where am I?" set holds, and
+    # how a phone's place is followed.
     "home.sky.trip_days": Spec("days", "sky", "TRIP_DAYS", "",
                                "days the place you set on a trip with Where am I? holds"),
-    "home.sky.city_km": Spec("km", "sky", "CITY_KM", "",
-                             "how near a city of a million people a place is a city (more for a bigger one)"),
-    "home.sky.coast_km": Spec("km", "sky", "COAST_KM", "", "how near the sea a place is a coast"),
     "home.sky.follow_hours": Spec("hours", "sky", "FOLLOW_HOURS", "",
                                   "how often a phone that may sends where it is (at once when its time zone changes)"),
     "home.sky.trip_km": Spec("km", "sky", "TRIP_KM", "", "how far from home a place is a trip"),

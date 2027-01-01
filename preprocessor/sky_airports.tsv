@@ -1,0 +1,1151 @@
+# Large airports with scheduled flights: code, latitude, longitude, town.
+# From OurAirports (ourairports.com/data), public domain. Built by scripts/sky_airports.py.
+AAC	31.06	33.83	El Arish
+AAE	36.83	7.81	Annaba
+AAL	57.09	9.85	Aalborg
+AAN	24.26	55.61	Al Ain
+AAR	56.30	10.62	Aarhus
+ABA	53.74	91.39	Abakan
+ABB	6.20	6.67	Asaba
+ABD	30.37	48.23	Abadan
+ABJ	5.26	-3.93	Abidjan
+ABQ	35.04	-106.61	Albuquerque
+ABV	9.01	7.26	Abuja
+ABZ	57.20	-2.20	Aberdeen
+ACA	16.76	-99.75	Acapulco
+ACC	5.61	-0.17	Accra
+ACE	28.95	-13.61	San Bartolomé
+ADB	38.29	27.16	Gaziemir
+ADD	8.98	38.80	Addis Ababa
+ADE	12.83	45.03	Aden
+ADJ	31.97	35.99	Amman
+ADL	-34.95	138.53	Adelaide
+ADZ	12.58	-81.71	San Andrés
+AEP	-34.56	-58.42	Buenos Aires
+AER	43.45	39.96	Sochi
+AES	62.56	6.11	Ålesund
+AEY	65.66	-18.07	Akureyri
+AGA	30.32	-9.41	Agadir (Temsia)
+AGP	36.68	-4.50	Málaga
+AGT	-25.46	-54.84	Ciudad del Este
+AGU	21.70	-102.32	Aguascalientes
+AHB	18.24	42.66	Abha
+AJF	29.78	40.10	Al-Jawf
+AKL	-37.01	174.79	Auckland
+AKX	50.25	57.20	Aktobe
+ALA	43.35	77.04	Almaty
+ALB	42.75	-73.80	Albany
+ALC	38.28	-0.56	Alicante
+ALG	36.69	3.21	Algiers
+ALP	36.18	37.23	Aleppo
+AMD	23.08	72.63	Ahmedabad
+AMM	31.72	35.99	Amman
+AMQ	-3.71	128.09	Ambon
+AMS	52.31	4.76	Amsterdam
+ANC	61.18	-149.99	Anchorage
+ANF	-23.45	-70.45	Antofagasta
+ANU	17.14	-61.79	Osbourn
+AOE	39.81	30.52	Eskişehir
+AOJ	40.73	140.69	Aomori
+APL	-15.11	39.28	Nampula
+APW	-13.83	-172.01	Apia
+AQI	28.34	46.13	Qaisumah
+AQJ	29.61	35.02	Aqaba
+AQP	-16.34	-71.57	Arequipa
+ARN	59.65	17.93	Stockholm
+ASB	37.99	58.36	Ashgabat
+ASF	46.28	48.01	Astrakhan
+ASR	38.77	35.50	Kayseri
+ASU	-25.24	-57.52	Asunción
+ASW	23.96	32.82	Aswan
+ATH	37.94	23.94	Spata-Artemida
+ATL	33.64	-84.43	Atlanta
+ATQ	31.71	74.80	Amritsar
+ATZ	27.05	31.01	Asyut
+AUA	12.50	-70.01	Oranjestad
+AUH	24.44	54.65	Abu Dhabi
+AUS	30.20	-97.66	Austin
+AVV	-38.04	144.47	Geelong/Melbourne
+AWA	7.10	38.40	Hawassa
+AWZ	31.34	48.76	Ahvaz
+AYT	36.90	30.80	Antalya
+BAH	26.27	50.64	Manama
+BAQ	10.89	-74.78	Barranquilla
+BAV	40.56	110.00	Baotou
+BAX	53.36	83.54	Barnaul
+BBI	20.25	85.81	Bhubaneswar
+BBK	-17.83	25.17	Kasane
+BBU	44.50	26.10	Bucharest
+BCD	10.78	123.02	Bacolod City
+BCM	46.52	26.91	Bacău
+BCN	41.30	2.08	Barcelona
+BCU	10.48	9.74	Bauchi
+BDA	32.36	-64.68	Hamilton
+BDJ	-3.44	114.76	Banjarbaru
+BDL	41.94	-72.69	Hartford
+BDQ	22.34	73.23	Vadodara
+BDS	40.66	17.95	Brindisi
+BEG	44.82	20.31	Belgrade
+BEL	-1.38	-48.48	Belém
+BEM	32.40	-6.32	Oulad Yaich
+BEN	32.10	20.27	Benina
+BER	52.36	13.50	Berlin
+BES	48.45	-4.42	Brest
+BEW	-19.80	34.91	Beira
+BEY	33.82	35.49	Beirut
+BFN	-29.09	26.30	Bloemfontein
+BFS	54.66	-6.22	Belfast
+BGF	4.40	18.52	Bangui
+BGI	13.07	-59.49	Bridgetown
+BGO	60.29	5.22	Bergen
+BGW	33.26	44.23	Baghdad
+BGY	45.67	9.71	Orio al Serio (BG)
+BHK	39.78	64.48	Bukhara
+BHM	33.56	-86.75	Birmingham
+BHO	23.29	77.34	Bhopal
+BHX	52.45	-1.75	Birmingham, West Midlands
+BIA	42.55	9.48	Bastia
+BIO	43.30	-2.91	Bilbao
+BJA	36.71	5.07	Béjaïa
+BJL	13.34	-16.65	Banjul (Yundum)
+BJM	-3.32	29.32	Bujumbura
+BJV	37.25	27.66	Bodrum
+BJX	20.99	-101.48	Silao
+BKI	5.93	116.05	Kota Kinabalu
+BKK	13.68	100.75	Bangkok
+BKO	12.53	-7.95	Bamako
+BLA	10.11	-64.69	Barcelona
+BLJ	35.75	6.31	Batna
+BLL	55.74	9.16	Billund
+BLQ	44.54	11.29	Bologna
+BLR	13.20	77.71	Bengaluru/Bangalore
+BLZ	-15.68	34.97	Blantyre
+BME	-17.95	122.23	Broome
+BNA	36.12	-86.68	Nashville
+BND	27.22	56.38	Bandar Abbas
+BNE	-27.38	153.12	Brisbane
+BNX	44.94	17.30	Mahovljani
+BOD	44.83	-0.72	Bordeaux
+BOG	4.70	-74.15	Bogota
+BOI	43.56	-116.22	Boise
+BOJ	42.57	27.52	Burgas
+BOM	19.09	72.87	Mumbai
+BON	12.13	-68.27	Kralendijk
+BOO	67.27	14.37	Bodø
+BOS	42.36	-71.01	Boston
+BOY	11.16	-4.33	Bobo Dioulasso
+BPN	-1.27	116.89	Balikpapan
+BPS	-16.44	-39.08	Porto Seguro
+BQT	52.11	23.90	Brest
+BRC	-41.15	-71.16	San Carlos de Bariloche
+BRE	53.05	8.79	Bremen
+BRI	41.14	16.76	Bari
+BRM	10.04	-69.36	Barquisimeto
+BRS	51.38	-2.72	Bristol
+BRU	50.90	4.48	Zaventem
+BSA	11.28	49.14	Bosaso
+BSB	-15.87	-47.92	Brasília
+BSG	1.91	9.81	Bata
+BSK	34.79	5.74	Biskra
+BSL	47.60	7.52	Bâle / Mulhouse
+BSR	30.55	47.66	Basra
+BSZ	43.06	74.48	Bishkek
+BTH	1.12	104.12	Batam
+BTJ	5.53	95.42	Banda Aceh
+BTS	48.17	17.21	Bratislava
+BUD	47.43	19.26	Budapest
+BUF	42.94	-78.73	Buffalo
+BUQ	-20.02	28.62	Bulawayo
+BUR	34.20	-118.36	Burbank
+BUS	41.61	41.60	Batumi
+BVA	49.45	2.11	Beauvais
+BVC	16.14	-22.89	Rabil
+BWA	27.50	83.41	Siddharthanagar (Bhairahawa)
+BWI	39.18	-76.67	Baltimore
+BWN	4.94	114.93	Bandar Seri Begawan
+BXY	45.62	63.21	Baikonur
+BZE	17.54	-88.30	Belize City
+BZV	-4.25	15.25	Brazzaville
+CAG	39.25	9.05	Cagliari
+CAI	30.11	31.40	Cairo
+CAN	23.39	113.30	Guangzhou (Huadu)
+CAP	19.73	-72.20	Cap Haitien
+CAY	4.82	-52.36	Matoury
+CBB	-17.42	-66.18	Cochabamba
+CCJ	11.14	75.96	Calicut
+CCK	-12.19	96.83	West Island
+CCP	-36.77	-73.06	Concepcion
+CCS	10.60	-66.99	Maiquetía
+CCU	22.65	88.45	Kolkata
+CDG	49.01	2.55	Paris (Roissy-en-France, Val-d'Oise)
+CEB	10.31	123.98	Cebu City/Lapu-Lapu City
+CEI	19.95	99.88	Chiang Rai
+CEK	55.30	61.50	Chelyabinsk
+CFE	45.79	3.17	Clermont-Ferrand
+CFK	36.22	1.34	Chlef
+CFU	39.60	19.91	Kerkyra (Corfu)
+CGB	-15.65	-56.12	Cuiabá
+CGH	-23.63	-46.65	São Paulo
+CGK	-6.13	106.66	Jakarta
+CGN	50.87	7.14	Köln (Cologne)
+CGO	34.53	113.85	Zhengzhou
+CGP	22.25	91.81	Chattogram (Chittagong)
+CGQ	44.00	125.68	Changchun
+CGY	8.61	124.46	Laguindingan
+CHC	-43.49	172.53	Christchurch
+CHQ	35.53	24.15	Souda
+CHS	32.90	-80.04	Charleston
+CIA	41.80	12.60	Rome
+CIT	42.37	69.48	Shymkent
+CIX	-6.79	-79.83	Chiclayo
+CJB	11.03	77.04	Coimbatore
+CJJ	36.72	127.50	Cheongju
+CJS	31.64	-106.43	Ciudad Juárez
+CJU	33.51	126.49	Jeju City
+CKG	29.71	106.65	Chongqing
+CKY	9.58	-13.61	Conakry
+CLE	41.41	-81.85	Cleveland
+CLJ	46.79	23.69	Cluj-Napoca
+CLO	3.54	-76.38	Cali
+CLT	35.21	-80.94	Charlotte
+CMB	7.18	79.88	Colombo
+CMH	40.00	-82.89	Columbus
+CMN	33.37	-7.59	Casablanca
+CMW	21.42	-77.85	Camaguey
+CND	44.36	28.49	Constanța
+CNF	-19.64	-43.97	Belo Horizonte
+CNN	11.92	75.54	Kannur
+CNS	-16.88	145.75	Cairns
+CNX	18.77	98.96	Chiang Mai
+COK	10.15	76.40	Kochi
+COO	6.36	2.38	Cotonou
+COR	-31.31	-64.21	Cordoba
+COS	38.81	-104.70	Colorado Springs
+COV	36.89	35.07	Tarsus
+CPH	55.62	12.66	Copenhagen
+CPT	-33.97	18.60	Cape Town
+CRA	44.32	23.89	Craiova
+CRD	-45.79	-67.46	Comodoro Rivadavia
+CRK	15.19	120.56	Mabalacat
+CRL	50.46	4.46	Charleroi
+CRZ	38.93	63.56	Türkmenabat
+CSX	28.19	113.22	Changsha (Changsha)
+CTA	37.47	15.07	Catania
+CTG	10.44	-75.51	Cartagena
+CTS	42.77	141.69	Sapporo
+CTU	30.56	103.95	Chengdu (Shuangliu)
+CUL	24.77	-107.48	Culiacán
+CUN	21.04	-86.87	Cancún
+CUR	12.19	-68.96	Willemstad
+CUU	28.70	-105.96	Chihuahua
+CUZ	-13.54	-71.94	Cusco
+CVG	39.05	-84.67	Cincinnati / Covington
+CWB	-25.53	-49.18	Curitiba
+CWL	51.40	-3.34	Cardiff
+CXI	1.99	-157.35	Kiritimati
+CXR	12.00	109.22	Nha Trang/nha Trang aiurportCam Ranh
+CZL	36.28	6.62	Constantine
+CZM	20.51	-86.93	Cozumel
+DAC	23.84	90.40	Dhaka
+DAD	16.04	108.20	Da Nang
+DAL	32.84	-96.85	Dallas
+DAM	33.41	36.52	Damascus
+DAR	-6.87	39.21	Dar es Salaam
+DAT	40.06	113.48	Datong
+DBB	30.92	28.46	El Alamein
+DBV	42.56	18.27	Dubrovnik
+DCA	38.85	-77.04	Washington
+DEB	47.49	21.62	Debrecen
+DEL	28.56	77.10	New Delhi/Delhi
+DEN	39.86	-104.67	Denver
+DFW	32.90	-97.04	Dallas-Fort Worth
+DIL	-8.55	125.52	Dili
+DIR	9.62	41.86	Dire Dawa
+DJE	33.88	10.78	Mellita
+DJG	24.29	9.46	Djanet
+DJJ	-2.58	140.52	Sentani
+DJT	26.68	-80.10	West Palm Beach
+DLA	4.01	9.72	Douala
+DLC	38.97	121.54	Dalian (Ganjingzi)
+DLM	36.71	28.79	Dalaman
+DMB	42.85	71.30	Taraz
+DME	55.41	37.91	Moscow
+DMK	13.91	100.61	Bangkok
+DMM	26.47	49.80	Ad Dammam
+DNH	40.16	94.81	Dunhuang
+DOH	25.27	51.61	Doha
+DPS	-8.75	115.17	Kuta, Badung
+DQM	19.50	57.63	Duqm
+DRP	13.11	123.68	Legazpi
+DRS	51.13	13.77	Dresden
+DRW	-12.41	130.88	Darwin
+DSM	41.53	-93.66	Des Moines
+DSN	39.49	109.86	Ordos
+DSS	14.67	-17.07	Dakar
+DSY	10.91	103.23	Ta Noun
+DTM	51.52	7.61	Dortmund
+DTW	42.21	-83.35	Detroit
+DUB	53.43	-6.26	Dublin
+DUR	-29.61	31.12	Durban
+DUS	51.29	6.77	Düsseldorf
+DVO	7.13	125.65	Davao
+DWC	24.90	55.16	Dubai(Jebel Ali)
+DXB	25.25	55.37	Dubai
+DXN	28.18	77.61	Gautam Buddha Nagar
+DYG	29.10	110.44	Zhangjiajie (Yongding)
+DYU	38.54	68.82	Dushanbe
+DZA	-12.81	45.28	Dzaoudzi
+DZN	47.71	67.74	Zhezkazgan
+EBB	0.04	32.44	Entebbe
+EBL	36.24	43.95	Arbil
+ECN	35.15	33.51	Tymbou (Kirklar)
+EDI	55.95	-3.37	Ingliston, Edinburgh
+EDL	0.40	35.24	Eldoret
+EDO	39.55	27.01	Edremit
+EFL	38.12	20.50	Kefallinia Island
+EHU	30.34	115.04	Ezhou
+EIN	51.45	5.37	Eindhoven
+EIS	18.45	-64.54	Beef Island
+ELP	31.81	-106.38	El Paso
+ELQ	26.30	43.77	Qassim
+ELS	-33.04	27.83	East London
+EMA	52.83	-1.33	Nottingham, Leicestershire
+ENO	-27.23	-55.84	Encarnación
+ENU	6.47	7.56	Enegu
+ERF	50.98	10.96	Erfurt
+ESB	40.13	33.00	Ankara
+ESM	0.98	-79.63	Tachina
+ETM	29.73	35.01	Eilat
+EUN	27.14	-13.22	El Aaiún
+EVE	68.49	16.68	Evenes
+EVN	40.15	44.40	Yerevan
+EWR	40.69	-74.17	Newark
+EZE	-34.82	-58.54	Buenos Aires (Ezeiza)
+FAE	62.06	-7.28	Vágar
+FAO	37.02	-7.97	Faro
+FAT	36.78	-119.72	Fresno
+FBM	-11.59	27.53	Lubumbashi
+FCO	41.80	12.25	Rome
+FDF	14.59	-61.00	Fort-de-France
+FDH	47.67	9.51	Friedrichshafen
+FEZ	33.93	-4.98	Saïss
+FIH	-4.39	15.44	Kinshasa
+FJR	25.11	56.33	Fujairah
+FKB	48.78	8.08	Rheinmünster
+FKI	0.48	25.34	Kisangani
+FLL	26.07	-80.15	Fort Lauderdale
+FLN	-27.67	-48.55	Florianópolis
+FLR	43.81	11.20	Firenze (FI)/Florence
+FMM	47.99	10.24	Memmingen
+FMO	52.13	7.69	Greven
+FNA	8.62	-13.20	Freetown (Lungi-Town)
+FNC	32.70	-16.77	Funchal
+FNJ	39.22	125.67	Pyongyang
+FOC	25.93	119.67	Fuzhou (Changle)
+FOR	-3.78	-38.53	Fortaleza
+FPO	26.56	-78.70	Freeport
+FRA	50.03	8.56	Frankfurt am Main/Frankfurt
+FRW	-21.16	27.47	Francistown
+FSC	41.50	9.10	Figari
+FSZ	34.80	138.19	Makinohara / Shimada
+FUE	28.45	-13.86	El Matorral
+FUK	33.59	130.45	Fukuoka
+GAN	-0.69	73.15	Gan
+GAU	26.11	91.59	Guwahati
+GBE	-24.56	25.92	Gaborone
+GCM	19.29	-81.36	George Town
+GDL	20.52	-103.31	Guadalajara
+GDN	54.38	18.47	Gdańsk
+GEG	47.62	-117.53	Spokane
+GEO	6.50	-58.25	Georgetown
+GES	6.06	125.10	General Santos
+GHV	45.71	25.52	Brașov (Ghimbav)
+GIB	36.15	-5.35	Gibraltar
+GIG	-22.81	-43.25	Rio De Janeiro
+GJL	36.79	5.87	Tahir
+GLA	55.87	-4.43	Glasgow
+GMP	37.56	126.79	Seoul
+GND	12.00	-61.79	Saint George's
+GNJ	40.74	46.32	Ganja
+GNY	37.45	38.90	Şanlıurfa
+GOA	44.41	8.84	Genova (GE)/Genoa
+GOH	64.19	-51.68	Nuuk
+GOI	15.38	73.83	Vasco da Gama
+GOJ	56.23	43.79	Nizhny Novgorod
+GOM	-1.67	29.24	Goma
+GOT	57.66	12.28	Göteborg
+GOU	9.33	13.37	Garoua
+GOX	15.74	73.86	Mopa
+GRJ	-34.01	22.38	George
+GRO	41.90	2.76	Girona
+GRQ	53.12	6.58	Groningen
+GRR	42.88	-85.52	Grand Rapids
+GRU	-23.43	-46.47	São Paulo
+GRV	43.39	45.70	Grozny
+GRZ	46.99	15.44	Feldkirchen bei Graz
+GSM	26.75	55.90	Qeshm(Dayrestan)
+GSO	36.10	-79.94	Greensboro
+GSV	51.71	46.17	Saratov
+GUA	14.58	-90.53	Guatemala City
+GUM	13.48	144.80	Hagåtña
+GUW	47.12	51.82	Atyrau
+GVA	46.24	6.11	Geneva
+GWD	25.30	62.50	Gurandani
+GXF	15.97	48.79	Seiyun
+GYD	40.47	50.05	Baku
+GYE	-2.16	-79.88	Guayaquil
+GYN	-16.63	-49.22	Goiânia
+GZT	36.95	37.48	Gaziantep
+HAJ	52.46	9.69	Hannover
+HAK	19.93	110.46	Haikou (Meilan)
+HAM	53.63	9.99	Hamburg
+HAN	21.22	105.81	Hanoi (Soc Son)
+HAQ	6.74	73.17	Haa Dhaalu Atoll
+HAS	27.44	41.69	Hail
+HAV	22.99	-82.41	Havana
+HBA	-42.84	147.51	Hobart (Cambridge)
+HBE	30.93	29.70	Alexandria
+HDY	6.93	100.39	Hat Yai
+HEA	34.21	62.23	Guzara
+HEL	60.32	24.96	Helsinki (Vantaa)
+HER	35.34	25.18	Heraklion
+HET	40.48	111.57	Hohhot
+HFE	31.99	116.98	Hefei
+HGA	9.51	44.08	Hargeisa
+HGH	30.24	120.43	Hangzhou
+HHN	49.95	7.26	Frankfurt am Main (Lautzenhausen)
+HIA	33.79	119.13	Huai'an
+HIJ	34.44	132.92	Hiroshima
+HIR	-9.43	160.05	Honiara
+HKD	41.77	140.82	Hakodate
+HKG	22.31	113.91	Hong Kong
+HKT	8.11	98.32	Phuket
+HLA	-25.94	27.93	Johannesburg
+HLD	49.21	119.82	Hailar
+HLP	-6.27	106.89	Jakarta
+HMB	26.34	31.74	Suhaj
+HMO	29.09	-111.05	Hermosillo
+HND	35.55	139.79	Tokyo
+HNL	21.32	-157.93	Honolulu, Oahu
+HOF	25.29	49.49	Hofuf
+HOG	20.79	-76.32	Holguin
+HOU	29.65	-95.28	Houston
+HPH	20.82	106.72	Haiphong (Hai An)
+HRB	45.62	126.25	Harbin
+HRE	-17.93	31.09	Harare
+HRG	27.18	33.80	Hurghada
+HSA	43.31	68.55	Turkıstan
+HSG	33.15	130.30	Saga
+HSN	29.93	122.36	Zhoushan
+HSR	22.38	71.04	Rajkot
+HSS	29.19	75.74	Hisar
+HTA	52.03	113.31	Chita
+HUI	16.40	107.70	Huế
+HUN	24.02	121.62	Hualien City
+HUX	15.78	-96.26	Huatulco
+HWR	30.75	75.63	Halwara
+HYD	17.23	78.43	Hyderabad
+IAD	38.94	-77.46	Dulles
+IAH	29.98	-95.34	Houston
+IAR	57.56	40.16	Tunoshna
+IAS	47.18	27.62	Iaşi
+IBR	36.18	140.41	Omitama
+IBZ	38.87	1.37	Ibiza (Eivissa)
+ICN	37.47	126.45	Seoul
+IDR	22.72	75.80	Indore
+IFN	32.76	51.88	Isfahan
+IGU	-25.59	-54.49	Foz do Iguaçu
+IKA	35.42	51.15	Tehran
+IKT	52.27	104.40	Irkutsk
+IKU	42.59	76.70	Tamchy
+ILO	10.83	122.49	Cabatuan
+ILR	8.44	4.49	Ilorin/Ogbomosho
+IMF	24.76	93.90	Imphal
+INC	38.32	106.39	Yinchuan
+IND	39.72	-86.29	Indianapolis
+INI	43.34	21.86	Niš
+INN	47.26	11.34	Innsbruck
+IOM	54.08	-4.62	Castletown, Rushen
+IPC	-27.17	-109.42	Isla De Pascua
+IPH	4.57	101.09	Ipoh
+IQQ	-20.54	-70.18	Iquique
+IQT	-3.78	-73.31	Iquitos
+ISB	33.55	72.83	Attock/Islamabad
+ISK	20.12	73.91	Nashik
+IST	41.27	28.73	Istanbul
+ITM	34.78	135.44	Osaka
+IVL	68.61	27.41	Ivalo
+IXB	26.68	88.33	Siliguri
+IXC	30.67	76.79	Chandigarh
+IXE	12.95	74.89	Mangaluru
+IXZ	11.64	92.73	Port Blair
+JAF	9.79	80.07	Jaffna
+JAI	26.82	75.81	Jaipur
+JAV	69.25	-51.05	Ilulissat
+JAX	30.49	-81.69	Jacksonville
+JCL	48.95	14.43	České Budějovice
+JED	21.68	39.16	Jeddah
+JFK	40.64	-73.78	New York
+JGN	39.86	98.34	Jiayuguan
+JHB	1.64	103.67	Johor Bahru
+JHG	21.97	100.76	Jinghong (Gasa)
+JIB	11.55	43.16	Djibouti City
+JIJ	9.33	42.91	Jijiga
+JJN	24.80	118.59	Quanzhou
+JNB	-26.14	28.25	Johannesburg
+JPA	-7.15	-34.95	João Pessoa
+JRO	-3.43	37.07	Arusha
+JTR	36.40	25.48	Santorini Island
+JUB	4.87	31.60	Juba
+JUJ	-24.39	-65.10	San Salvador de Jujuy
+JUL	-15.47	-70.16	Juliaca
+KAD	10.70	7.32	Kaduna
+KAN	12.05	8.52	Kano
+KBL	34.57	69.21	Kabul
+KBV	8.10	98.99	Krabi
+KCH	1.49	110.35	Kuching
+KCZ	33.55	133.67	Nankoku
+KDH	31.51	65.85	Kandahar
+KDU	35.34	75.54	Skardu
+KEF	63.99	-22.61	Reykjavík
+KEJ	55.27	86.11	Kemerovo
+KER	30.27	56.95	Kerman
+KGD	54.89	20.60	Kaliningrad
+KGF	49.67	73.33	Karaganda
+KGL	-1.97	30.14	Kigali
+KGS	36.79	27.09	Kos Island
+KHG	39.54	76.02	Kashgar
+KHH	22.58	120.35	Kaohsiung (Xiaogang)
+KHI	24.91	67.16	Karachi
+KHN	28.86	115.90	Nanchang
+KIH	26.53	53.98	Kish Island
+KIJ	37.95	139.11	Niigata
+KIK	35.47	44.35	Kirkuk
+KIM	-28.81	24.76	Kimberley
+KIN	17.94	-76.79	Kingston
+KIS	-0.09	34.73	Kisumu
+KIX	34.43	135.24	Osaka
+KJA	56.18	92.49	Krasnoyarsk
+KKJ	33.85	131.04	Kitakyushu
+KLO	11.68	122.38	Kalibo
+KLU	46.64	14.34	Klagenfurt am Wörthersee
+KMG	25.11	102.94	Kunming
+KMI	31.88	131.45	Miyazaki
+KMJ	32.84	130.85	Kumamoto
+KMQ	36.39	136.41	Kanazawa
+KMS	6.71	-1.59	Kumasi
+KNO	3.64	98.87	Beringin
+KOA	19.74	-156.05	Kailua-Kona
+KOJ	31.80	130.72	Kagoshima
+KOS	10.57	103.63	Preah Sihanouk
+KOV	53.33	69.59	Kokshetau
+KQT	37.87	68.86	Bokhtar
+KRK	50.08	19.78	Balice/Krakow
+KRN	67.82	20.34	Kiruna
+KRR	45.03	39.17	Krasnodar
+KRS	58.20	8.09	Kristiansand(Kjevik)
+KRT	15.59	32.55	Khartoum
+KSA	5.36	162.96	Okat
+KSF	51.42	9.39	Calden
+KSN	53.21	63.55	Kostanay
+KTI	11.36	104.92	Phnom Penh (Boeng Khyang)
+KTM	27.70	85.36	Kathmandu
+KTT	67.70	24.85	Kittilä
+KTW	50.48	19.08	Katowice
+KUF	53.50	50.16	Samara
+KUL	2.75	101.71	Sepang
+KUN	54.96	24.09	Kaunas
+KUO	63.01	27.80	Kuopio / Siilinjärvi
+KUT	42.18	42.49	Kopitnari
+KVA	40.91	24.62	Kavala
+KWE	26.54	106.80	Guiyang (Nanming)
+KWI	29.22	47.97	Kuwait City
+KWL	25.22	110.04	Guilin (Lingui)
+KYA	37.98	32.56	Konya
+KZN	55.61	49.28	Kazan
+KZO	44.71	65.59	Kyzylorda
+LAE	-6.57	146.73	Lae
+LAO	18.18	120.53	Laoag City
+LAQ	32.79	21.95	Al Albraq
+LAS	36.08	-115.15	Las Vegas
+LAX	33.94	-118.41	Los Angeles
+LBA	53.87	-1.66	Leeds, West Yorkshire
+LBD	40.22	69.69	Khujand
+LBV	0.46	9.41	Libreville
+LCA	34.88	33.62	Larnaca
+LCJ	51.72	19.40	Łódź
+LED	59.80	30.26	St. Petersburg
+LEJ	51.42	12.23	Schkeuditz/Leipzig
+LFW	6.17	1.25	Lomé
+LGA	40.78	-73.87	New York
+LGB	33.82	-118.15	Long Beach
+LGK	6.33	99.73	Langkawi
+LGW	51.15	-0.19	London
+LHE	31.52	74.40	Lahore
+LHR	51.47	-0.46	London
+LHW	36.52	103.62	Lanzhou (Yongdeng)
+LIH	21.97	-159.34	Lihue, Kauai
+LIL	50.57	3.10	Lesquin/Lille
+LIM	-12.02	-77.11	Lima
+LIN	45.45	9.28	Segrate (MI)/Milan
+LIR	10.59	-85.54	Liberia
+LIS	38.78	-9.14	Lisbon
+LJG	26.68	100.24	Lijiang
+LJU	46.22	14.46	Zgornji Brnik
+LKO	26.76	80.89	Lucknow
+LLA	65.54	22.12	Luleå
+LLW	-13.79	33.78	Lumbadzi
+LNZ	48.24	14.19	Linz
+LOP	-8.76	116.28	Mataram (Pujut, Lombok Tengah)
+LOS	6.58	3.32	Lagos
+LPA	27.93	-15.39	Gran Canaria Island
+LPB	-16.51	-68.19	La Paz / El Alto
+LPI	58.40	15.68	Linköping
+LPL	53.33	-2.85	Liverpool
+LPP	61.04	28.14	Lappeenranta
+LPQ	19.90	102.17	Luang Phabang
+LRM	18.45	-68.91	La Romana
+LTN	51.87	-0.37	Luton, Luton
+LTO	25.99	-111.35	Loreto
+LUN	-15.33	28.45	Lusaka
+LUX	49.63	6.21	Luxembourg
+LUZ	51.24	22.71	Lublin
+LVI	-17.82	25.82	Livingstone
+LWN	40.75	43.86	Gyumri
+LXA	29.30	90.91	Shannan (Gonggar)
+LXR	25.67	32.71	Luxor
+LYA	34.74	112.39	Luoyang (Laocheng)
+LYG	34.41	119.18	Lianyungang
+LYP	31.36	73.00	Faisalabad
+LYS	45.73	5.09	Colombier-Saugnieu, Rhône/Lyon
+MAA	12.99	80.17	Chennai
+MAD	40.49	-3.57	Madrid
+MAH	39.86	4.22	Mahón (Maó)
+MAJ	7.07	171.27	Majuro Atoll
+MAN	53.35	-2.28	Manchester, Greater Manchester
+MAO	-3.04	-60.05	Manaus
+MAR	10.56	-71.73	Maracaibo
+MBA	-4.03	39.59	Mombasa
+MBJ	18.50	-77.91	Montego Bay
+MCI	39.30	-94.71	Kansas City
+MCO	28.43	-81.31	Orlando
+MCT	23.60	58.29	Muscat/Seeb
+MCX	42.82	47.65	Makhachkala
+MCY	-26.59	153.08	Maroochydore
+MCZ	-9.51	-35.79	Maceió
+MDC	1.55	124.93	Manado
+MDE	6.16	-75.42	Medellín
+MDL	21.70	95.98	Mandalay
+MDT	40.19	-76.76	Harrisburg
+MDW	41.79	-87.75	Chicago
+MDZ	-32.83	-68.79	Mendoza
+MED	24.55	39.71	Medina
+MEL	-37.67	144.84	Melbourne
+MEM	35.04	-89.98	Memphis
+MEX	19.44	-99.07	Mexico City
+MFM	22.15	113.59	Nossa Senhora do Carmo
+MFU	-13.26	31.94	Mfuwe
+MGA	12.14	-86.17	Managua
+MGQ	2.01	45.30	Mogadishu
+MHD	36.23	59.64	Mashhad
+MIA	25.80	-80.29	Miami
+MID	20.93	-89.65	Mérida
+MIU	11.85	13.08	Maiduguri
+MJI	32.89	13.29	Tripoli
+MJN	-15.67	46.35	Mahajanga
+MKE	42.95	-87.90	Milwaukee
+MLA	35.85	14.49	Valletta
+MLE	4.19	73.53	Malé
+MLM	19.85	-101.03	Morelia
+MMK	68.78	32.75	Murmansk
+MMX	55.54	13.38	Malmö
+MNI	16.79	-62.19	Gerald's Park
+MNL	14.51	121.02	Manila (Pasay)
+MPL	43.58	3.96	Montpellier/Méditerranée
+MPM	-25.92	32.57	Maputo
+MQF	53.39	58.76	Magnitogorsk
+MQP	-25.38	31.11	Mbombela
+MRS	43.44	5.21	Marignane, Bouches-du-Rhône/Marseille
+MRU	-20.43	57.68	Plaine Magnien
+MRV	44.23	43.08	Mineralnyye Vody
+MSP	44.88	-93.22	Minneapolis
+MSQ	53.89	28.04	Minsk
+MST	50.91	5.77	Maastricht
+MSU	-29.46	27.55	Maseru(Mazenod)
+MSY	29.99	-90.26	New Orleans
+MTY	25.78	-100.11	Monterrey
+MUB	-19.97	23.43	Maun
+MUC	48.35	11.79	Munich
+MUH	31.32	27.22	Marsa Matruh
+MUX	30.20	71.42	Multan
+MVD	-34.84	-56.03	Ciudad de la Costa
+MWX	34.99	126.38	Muan (Piseo-ri)
+MWZ	-2.45	32.94	Mwanza
+MXP	45.63	8.73	Ferno (VA)/Milan
+MYJ	33.83	132.70	Matsuyama
+MYR	33.68	-78.93	Myrtle Beach
+MZG	23.57	119.63	Huxi
+MZR	36.70	67.21	Mazar-i-Sharif
+MZT	23.16	-106.26	Mazatlàn
+NAG	21.09	79.05	Nagpur
+NAJ	39.19	45.46	Nakhchivan
+NAN	-17.76	177.44	Nadi
+NAP	40.89	14.29	Napoli/Naples
+NAS	25.04	-77.47	Nassau
+NAT	-5.77	-35.37	Natal
+NAV	38.77	34.53	Nevşehir
+NBJ	-9.05	13.50	Luanda (Ícolo e Bengo)
+NBO	-1.32	36.93	Nairobi
+NCE	43.66	7.22	Nice, Alpes-Maritimes
+NCL	55.04	-1.69	Newcastle upon Tyne, Tyne and Wear
+NCU	42.49	59.62	Nukus
+NDB	20.93	-17.03	Nouadhibou
+NDG	47.23	123.91	Qiqihar
+NDJ	12.13	15.03	N'Djamena
+NDR	34.99	-3.03	Al Aaroui
+NGB	29.83	121.46	Ningbo
+NGO	34.86	136.80	Tokoname
+NGS	32.92	129.91	Nagasaki
+NIM	13.48	2.18	Niamey
+NJC	60.95	76.48	Nizhnevartovsk
+NJF	31.99	44.41	Najaf
+NKC	18.31	-15.97	Nouakchott
+NKG	31.74	118.87	Nanjing
+NLA	-12.97	28.52	Ndola
+NLU	19.74	-99.02	Mexico City
+NMI	18.98	73.07	Navi Mumbai
+NNG	22.60	108.18	Nanning (Jiangnan)
+NOC	53.91	-8.82	Charlestown
+NOS	-13.31	48.31	Nosy Be
+NOU	-22.01	166.21	Nouméa (La Tontouta)
+NQN	-38.95	-68.16	Neuquén
+NQZ	51.03	71.47	Astana
+NRN	51.60	6.14	Weeze
+NRT	35.77	140.39	Narita
+NSI	3.72	11.55	Yaoundé
+NSK	69.31	87.33	Norilsk
+NTE	47.15	-1.61	Nantes
+NTL	-32.80	151.84	Williamtown
+NUE	49.50	11.08	Nuremberg
+NUM	27.92	35.29	Sharma
+NVT	-26.88	-48.65	Navegantes
+NYO	58.79	16.91	Nyköping
+NYT	19.62	96.20	Naypyitaw
+OAK	37.72	-122.22	Oakland
+OAX	17.00	-96.73	Oaxaca
+OCS	0.91	9.33	Corisco Island
+ODE	55.48	10.33	Odense
+OEC	-9.20	124.34	Oecussi-Ambeno
+OGG	20.90	-156.43	Kahului
+OKA	26.19	127.64	Naha
+OKC	35.39	-97.60	Oklahoma City
+OKJ	34.76	133.85	Okayama
+OLB	40.90	9.52	Olbia (SS)
+OMA	41.30	-95.89	Omaha
+OMO	43.28	17.85	Mostar
+OMR	47.03	21.90	Oradea
+OMS	54.96	73.31	Omsk
+ONT	34.06	-117.60	Ontario
+OOL	-28.17	153.51	Gold Coast
+OPO	41.25	-8.68	Porto
+ORD	41.98	-87.90	Chicago
+ORF	36.90	-76.20	Norfolk
+ORK	51.84	-8.49	Cork
+ORN	35.62	-0.62	Es-Sénia
+ORU	-17.96	-67.08	Oruro
+ORY	48.73	2.36	Paris (Orly, Val-de-Marne)
+OSL	60.19	11.10	Oslo (Gardermoen)
+OSR	49.70	18.11	Mošnov
+OSS	40.61	72.79	Osh
+OST	51.20	2.87	Oostende
+OTP	44.57	26.10	Otopeni
+OUA	12.35	-1.51	Ouagadougou
+OUD	34.79	-1.93	Ahl Angad
+OUL	64.93	25.35	Oulu / Oulunsalo
+OVB	55.02	82.62	Novosibirsk
+OVD	43.56	-6.03	Ranón
+OXB	11.89	-15.65	Bissau
+OZG	30.27	-5.86	Zagora
+OZZ	30.94	-6.91	Ouarzazate
+PAD	51.61	8.62	Büren
+PAP	18.58	-72.29	Port-au-Prince
+PBC	19.16	-98.37	Puebla
+PBH	27.40	89.42	Paro
+PBM	5.45	-55.19	Paramaribo
+PCL	-8.38	-74.57	Pucallpa
+PDG	-0.79	100.28	Padang (Katapiang)
+PDL	37.74	-25.70	Ponta Delgada
+PDV	42.07	24.85	Plovdiv
+PDX	45.59	-122.60	Portland
+PED	50.02	15.74	Pardubice
+PEE	57.91	56.02	Perm
+PEG	43.10	12.51	Perugia (PG)
+PEK	40.08	116.60	Beijing
+PEN	5.30	100.28	Penang
+PER	-31.94	115.97	Perth
+PEV	45.99	18.24	Pécs
+PEW	33.99	71.51	Peshawar
+PFO	34.72	32.49	Paphos
+PHC	5.02	6.95	Port Harcourt
+PHE	-20.38	118.63	Port Hedland
+PHH	28.18	84.01	Pokhara
+PHL	39.87	-75.24	Philadelphia
+PHX	33.44	-112.01	Phoenix
+PIE	27.91	-82.69	Pinellas Park
+PIK	55.50	-4.58	Prestwick, South Ayrshire
+PIT	40.49	-80.23	Pittsburgh
+PKC	53.17	158.45	Petropavlovsk-Kamchatsky
+PKX	39.50	116.41	Beijing
+PKZ	15.13	105.78	Pakse
+PLQ	55.97	21.09	Palanga
+PLS	21.77	-72.27	Providenciales
+PLX	50.35	80.23	Semey
+PLZ	-33.99	25.62	Gqeberha (Port Elizabeth)
+PMC	-41.44	-73.09	Puerto Montt
+PMI	39.55	2.74	Palma de Mallorca
+PMO	38.18	13.09	Palermo
+PMV	10.91	-63.97	Isla Margarita
+PNK	-0.15	109.40	Pontianak
+PNQ	18.58	73.92	Pune
+PNR	-4.82	11.89	Pointe Noire
+PNS	30.47	-87.19	Pensacola
+POA	-29.99	-51.17	Porto Alegre
+POG	-0.71	8.75	Port Gentil
+POM	-9.44	147.22	Port Moresby
+POS	10.60	-61.34	Port of Spain
+POZ	52.42	16.82	Poznań
+PPG	-14.33	-170.71	Pago Pago
+PPK	54.78	69.19	Petropavl
+PPS	9.74	118.76	Puerto Princesa
+PPT	-17.55	-149.61	Papeete
+PQC	10.17	103.99	Phu Quoc Island
+PRG	50.10	14.26	Prague
+PRN	42.57	21.04	Prishtina
+PSA	43.68	10.39	Pisa (PI)
+PSD	31.28	32.24	Port Said
+PSP	33.83	-116.51	Palm Springs
+PSR	42.43	14.18	Pescara
+PTG	-23.85	29.46	Polokwane
+PTP	16.27	-61.53	Pointe-à-Pitre
+PTY	9.07	-79.38	Tocumen
+PUJ	18.57	-68.36	Punta Cana
+PUQ	-53.00	-70.85	Punta Arenas
+PUS	35.18	128.94	Busan
+PUY	44.89	13.92	Pula
+PVD	41.73	-71.43	Providence/Warwick
+PVG	31.14	121.81	Shanghai (Pudong)
+PVH	-8.71	-63.90	Porto Velho
+PVR	20.68	-105.25	Puerto Vallarta
+PWM	43.65	-70.31	Portland
+PWQ	52.19	77.07	Pavlodar
+PYK	35.78	50.83	Karaj
+PZO	8.29	-62.76	Guyana City
+PZU	19.43	37.23	Port Sudan
+QRO	20.62	-100.19	Querétaro
+RAI	14.94	-23.48	Praia
+RAK	31.60	-8.04	Marrakesh
+RAR	-21.20	-159.81	Avarua
+RBA	34.05	-6.75	Rabat
+RBR	-9.87	-67.89	Rio Branco
+RDU	35.88	-78.79	Raleigh/Durham
+REC	-8.13	-34.92	Recife
+RES	-27.45	-59.06	Resistencia
+REU	41.15	1.17	Reus
+RGL	-51.61	-69.31	Rio Gallegos
+RGN	16.91	96.13	Yangon
+RHO	36.41	28.09	Rhodes
+RIC	37.51	-77.32	Richmond
+RIX	56.92	23.97	Riga
+RIY	14.66	49.38	Mukalla(Riyan)
+RJK	45.22	14.57	Rijeka(Omišalj)
+RKT	25.61	55.94	Ras Al Khaimah
+RKZ	29.35	89.30	Xigazê (Samzhubzê)
+RMF	25.56	34.59	Marsa Alam
+RMI	44.02	12.61	Rimini (RN)
+RML	6.82	79.89	Colombo
+RMO	46.93	28.93	Chişinău
+RMQ	24.26	120.62	Taichung (Qingshui)
+RMU	37.80	-1.12	Corvera
+RNO	39.50	-119.77	Reno
+ROB	6.23	-10.36	Monrovia
+ROC	43.12	-77.67	Rochester
+ROP	14.17	145.24	Rota Island
+ROR	7.37	134.54	Babelthuap Island
+ROS	-32.90	-60.78	Rosario
+RSI	25.63	37.09	Hanak
+RSW	26.53	-81.75	Fort Myers
+RTB	16.32	-86.52	Coxen Hole
+RTM	51.96	4.44	Rotterdam
+RUH	24.96	46.70	Riyadh
+RUN	-20.89	55.52	Sainte-Marie
+RVN	66.56	25.83	Rovaniemi
+RZE	50.11	22.02	Jasionka
+SAG	19.69	74.37	Kakadi
+SAH	15.48	44.22	Sanaa
+SAI	13.37	104.22	Siem Reap
+SAL	13.44	-89.06	San Salvador (San Luis Talpa)
+SAN	32.73	-117.19	San Diego
+SAP	15.45	-87.92	San Pedro Sula
+SAT	29.53	-98.47	San Antonio
+SAV	32.13	-81.20	Savannah
+SAW	40.90	29.31	Pendik, Istanbul
+SBD	34.10	-117.24	San Bernardino
+SBZ	45.79	24.09	Sibiu
+SCL	-33.39	-70.79	Santiago
+SCO	43.86	51.09	Aktau
+SCQ	42.90	-8.42	Santiago de Compostela
+SCR	61.17	12.83	Malung-Sälen
+SCU	19.97	-75.84	Santiago
+SCV	47.69	26.35	Suceava
+SDF	38.17	-85.74	Louisville
+SDJ	38.14	140.92	Natori
+SDQ	18.43	-69.67	Santo Domingo
+SDU	-22.91	-43.16	Rio de Janeiro
+SEA	47.45	-122.31	Seattle
+SEZ	-4.67	55.52	Victoria
+SFB	28.77	-81.23	Orlando
+SFO	37.62	-122.37	San Francisco
+SFS	14.79	120.27	Olongapo
+SGC	61.34	73.41	Surgut
+SGN	10.82	106.65	Ho Chi Minh City
+SHA	31.20	121.33	Shanghai (Minhang)
+SHE	41.64	123.48	Shenyang
+SHJ	25.33	55.52	Sharjah
+SHO	-26.36	31.72	Mpaka
+SID	16.74	-22.95	Espargos
+SIN	1.35	103.99	Singapore
+SJC	37.36	-121.93	San Jose
+SJD	23.15	-109.72	San José del Cabo
+SJJ	43.82	18.33	Sarajevo
+SJO	9.99	-84.21	San José (Alajuela)
+SJU	18.44	-66.00	San Juan
+SJW	38.28	114.70	Shijiazhuang
+SKB	17.31	-62.72	Basseterre
+SKD	39.70	66.98	Samarkand
+SKG	40.52	22.97	Thessaloniki
+SKO	12.92	5.21	Sokoto
+SKP	41.96	21.62	Ilinden
+SKT	32.54	74.36	Sialkot
+SKX	54.13	45.21	Saransk
+SLA	-24.86	-65.49	Salta
+SLC	40.79	-111.98	Salt Lake City
+SLL	17.04	54.09	Salalah
+SLZ	-2.59	-44.24	São Luís
+SMF	38.70	-121.59	Sacramento
+SNA	33.68	-117.87	Santa Ana
+SNC	-2.21	-80.99	Salinas/La Libertad
+SNN	52.70	-8.92	Shannon
+SNU	22.49	-79.94	Santa Clara
+SOC	-7.52	110.76	Surakarta
+SOF	42.70	23.42	Sofia
+SPU	43.54	16.30	Split
+SPX	30.11	30.90	Al Jiza
+SRE	-19.25	-65.15	Sucre
+SRG	-6.97	110.37	Semarang
+SRQ	27.39	-82.55	Sarasota/Bradenton
+SSA	-12.91	-38.32	Salvador
+SSG	3.76	8.71	Malabo
+SSH	27.98	34.39	Sharm El Sheikh
+STI	19.40	-70.60	Santiago
+STL	38.75	-90.37	St Louis
+STN	51.88	0.23	London, Essex
+STR	48.69	9.22	Stuttgart
+STT	18.34	-64.97	Charlotte Amalie
+STV	21.12	72.74	Surat
+SUB	-7.38	112.79	Surabaya
+SUF	38.91	16.25	Lamezia Terme (CZ)
+SUI	42.86	41.13	Sukhumi
+SUV	-18.04	178.56	Nausori
+SVD	13.16	-61.15	Kingstown
+SVG	58.88	5.64	Stavanger
+SVO	55.98	37.39	Moscow
+SVQ	37.42	-5.89	Seville
+SVX	56.74	60.80	Yekaterinburg
+SWA	23.55	116.50	Jieyang (Rongcheng)
+SWF	41.50	-74.11	Newburgh
+SXB	48.54	7.63	Strasbourg
+SXM	18.04	-63.11	Sint Maarten
+SXR	33.99	74.77	Srinagar
+SYD	-33.95	151.18	Sydney (Mascot)
+SYR	43.11	-76.11	Syracuse
+SYX	18.30	109.41	Sanya (Tianya)
+SYZ	29.54	52.59	Shiraz
+SZB	3.13	101.55	Subang
+SZG	47.79	13.00	Salzburg
+SZX	22.64	113.80	Shenzhen
+SZZ	53.58	14.90	Szczecin(Glewice)
+TAB	11.15	-60.83	Scarborough
+TAE	35.89	128.66	Daegu
+TAG	9.57	123.77	Panglao
+TAK	34.21	134.02	Takamatsu
+TAO	36.36	120.09	Qingdao (Jiaozhou)
+TAS	41.26	69.28	Tashkent
+TAZ	41.76	59.84	Daşoguz
+TBS	41.67	44.95	Tbilisi
+TBU	-21.24	-175.15	Nuku'alofa
+TBZ	38.13	46.24	Tabriz
+TET	-16.10	33.64	Tete
+TFN	28.48	-16.34	Tenerife
+TFS	28.04	-16.57	Tenerife
+TFU	30.31	104.44	Chengdu (Jianyang)
+TGD	42.36	19.25	Podgorica
+THR	35.69	51.31	Tehran
+TIA	41.41	19.72	Rinas/Tirana
+TIF	21.48	40.54	Taif
+TIJ	32.54	-116.97	Tijuana
+TIR	13.63	79.54	Tirupati
+TJM	57.18	65.33	Tyumen
+TJU	37.99	69.81	Kulob
+TKK	7.46	151.84	Weno Island
+TKS	34.13	134.61	Tokushima
+TKU	60.51	22.26	Turku
+TLC	19.34	-99.57	Toluca
+TLL	59.41	24.83	Tallinn
+TLM	35.01	-1.46	Zenata
+TLS	43.63	1.36	Toulouse/Blagnac
+TLV	32.01	34.89	Tel Aviv
+TML	9.55	-0.87	Tamale
+TMM	-18.11	49.39	Toamasina
+TMP	61.41	23.60	Tampere / Pirkkala
+TMR	22.81	5.45	Tamanrasset
+TMS	0.38	6.71	São Tomé
+TNA	36.86	117.22	Jinan (Licheng)
+TNG	35.73	-5.92	Tangier
+TNN	22.95	120.21	Tainan (Rende)
+TNR	-18.80	47.48	Antananarivo
+TOF	56.38	85.21	Tomsk
+TOM	16.73	-3.01	Timbuktu
+TOS	69.68	18.92	Tromsø
+TPA	27.98	-82.53	Tampa
+TPE	25.08	121.23	Taoyuan
+TQO	20.17	-87.66	Tulum
+TRD	63.46	10.92	Trondheim
+TRF	59.19	10.26	Sandefjord(Torp)
+TRN	45.20	7.65	Caselle Torinese (TO)/Turin
+TRS	45.83	13.47	Ronchi dei Legionari/Trieste
+TRU	-8.08	-79.11	Trujillo
+TRV	8.48	76.92	Thiruvananthapuram
+TRW	1.38	173.15	South Tarawa
+TRZ	10.76	78.72	Tiruchirappalli
+TSA	25.07	121.55	Taipei (Songshan)
+TSF	45.65	12.19	Treviso (TV)
+TSN	39.12	117.35	Tianjin
+TSR	45.81	21.34	Timişoara
+TTU	35.59	-5.32	Tétouan
+TUC	-26.84	-65.10	San Miguel de Tucumán
+TUK	25.98	63.03	Turbat
+TUL	36.20	-95.89	Tulsa
+TUN	36.85	10.23	Tunis
+TUS	32.12	-110.94	Tucson
+TUU	28.37	36.62	Tabuk
+TXN	29.73	118.26	Huangshan
+TYN	37.75	112.63	Taiyuan
+TYS	35.81	-83.99	Knoxville/Maryville
+TZL	44.46	18.72	Dubrave Gornje
+UBN	47.65	106.82	Ulaanbaatar (Sergelen)
+UET	30.25	66.94	Quetta
+UFA	54.56	55.87	Ufa
+UGC	41.58	60.64	Urgench
+UIO	-0.13	-78.35	Quito
+UKB	34.63	135.22	Kobe
+UKK	50.04	82.50	Ust-Kamenogorsk (Oskemen)
+ULH	26.48	38.12	Al-Ula
+UME	63.79	20.28	Umeå
+UPG	-5.08	119.55	Makassar
+URA	51.15	51.54	Uralsk
+URC	43.91	87.48	Ürümqi
+USM	9.55	100.06	Na Thon (Ko Samui Island)
+UTH	17.39	102.79	Udon Thani
+UTP	12.68	101.00	Rayong
+UUD	51.81	107.44	Ulan Ude
+UUS	46.89	142.72	Yuzhno-Sakhalinsk
+UVF	13.73	-60.95	Vieux Fort
+UYU	-20.44	-66.86	Quijarro
+VAA	63.05	21.76	Vaasa
+VAR	43.23	27.83	Varna
+VAV	-18.59	-173.96	Vava'u Island
+VBY	57.66	18.35	Visby
+VCA	10.08	105.71	Can Tho
+VCE	45.51	12.35	Venezia (VE)/Venice
+VCP	-23.01	-47.13	Campinas
+VER	19.14	-96.19	Veracruz
+VFA	-18.10	25.84	Victoria Falls
+VGA	16.53	80.80	Vijayawada
+VIE	48.11	16.57	Vienna
+VIL	23.72	-15.93	Dakhla
+VIX	-20.26	-40.28	Vitória
+VKO	55.59	37.26	Moscow
+VLC	39.49	-0.48	Valencia
+VLI	-17.70	168.32	Port Vila
+VLN	10.15	-67.93	Valencia
+VNO	54.63	25.29	Vilnius
+VNS	25.45	82.86	Varanasi
+VOG	48.78	44.34	Volgograd
+VRA	23.03	-81.44	Matanzas
+VRN	45.39	10.89	Caselle (VR)/Verona
+VSA	17.99	-92.82	Villahermosa
+VST	59.59	16.63	Stockholm / Västerås
+VTE	17.99	102.57	Vientiane
+VTZ	17.97	83.50	Visakhapatnam
+VVI	-17.64	-63.14	Santa Cruz
+VVO	43.40	132.15	Artyom
+VXE	16.83	-25.06	São Pedro
+WAW	52.17	20.97	Warsaw
+WDH	-22.48	17.47	Windhoek
+WLG	-41.33	174.81	Wellington
+WLS	-13.24	-176.20	Wallis Island
+WMI	52.45	20.65	Nowy Dwór Mazowiecki
+WNZ	27.91	120.85	Wenzhou (Longwan)
+WRO	51.10	16.88	Wrocław
+WSI	-33.88	150.71	Sydney
+WTB	-27.56	151.79	Toowoomba
+WUH	30.77	114.21	Wuhan (Huangpi)
+WUX	31.50	120.43	Wuxi
+WVB	-22.98	14.65	Walvis Bay(Rooikop)
+XBJ	32.90	59.28	Birjand
+XIY	34.44	108.76	Xi'an
+XMN	24.54	118.13	Xiamen
+XNN	36.53	102.04	Haidong (Huzhu Tu Autonomous County)
+XPL	14.38	-87.62	Palmerola
+XXX	90.00	0.00	North Pole
+YAP	9.50	138.08	Yap Island
+YCU	35.12	111.03	Yuncheng (Yanhu)
+YEG	53.31	-113.58	Edmonton
+YHM	43.17	-79.93	Hamilton
+YHZ	44.88	-63.51	Halifax
+YIA	-7.91	110.06	Yogyakarta
+YIW	29.34	120.03	Yiwu/Jinhua
+YKS	62.09	129.77	Yakutsk
+YLW	49.96	-119.38	Kelowna
+YNB	24.14	38.06	Yanbu
+YNT	37.66	120.98	Yantai
+YNY	38.06	128.67	Gonghang-ro
+YNZ	33.43	120.21	Yancheng (Tinghu)
+YOW	45.32	-75.67	Ottawa
+YQB	46.79	-71.39	Quebec
+YQG	42.28	-82.96	Windsor
+YUL	45.47	-73.74	Montréal
+YVR	49.19	-123.18	Vancouver
+YWG	49.91	-97.24	Winnipeg
+YXE	52.17	-106.70	Saskatoon
+YYC	51.12	-114.01	Calgary
+YYJ	48.65	-123.43	Victoria
+YYT	47.62	-52.75	St. John's
+YYZ	43.68	-79.63	Toronto
+ZAD	44.10	15.35	Zadar
+ZAG	45.74	16.07	Velika Gorica
+ZAH	29.48	60.91	Zahedan
+ZAM	6.92	122.06	Zamboanga
+ZAZ	41.67	-1.04	Zaragoza
+ZCO	-38.93	-72.65	Temuco
+ZHA	21.48	110.59	Zhanjiang
+ZIA	55.55	38.15	Moscow
+ZIH	17.60	-101.46	Ixtapa
+ZNZ	-6.22	39.22	Zanzibar
+ZQN	-45.02	168.75	Queenstown
+ZRH	47.46	8.55	Zurich
+ZSA	24.06	-74.52	San Salvador
+ZSE	-21.32	55.42	Saint-Pierre
+ZTH	37.75	20.88	Zakynthos
+ZUH	22.01	113.38	Zhuhai (Jinwan)
+ZYL	24.96	91.86	Sylhet

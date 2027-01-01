@@ -1,7 +1,7 @@
 """The web chat's Today at the bot (preprocessor/home_screen.py, docs/webchat.md,
 Today): the one list in the ranking's order, each row's reason, the count
 line, what he put off himself, what got done and by whom, the calendar, the
-sky's reading of travel and vacation, This week's measured facts, the `home`
+forecast line's reading of travel and vacation, This week's measured facts, the `home`
 event, the routes, the Settings page, and the briefing handed to Home
 instead of a post. Made-up data only (tests/home_fixtures.py)."""
 from __future__ import annotations
@@ -208,9 +208,9 @@ GONE = ("greeting", "facts", "mode", "tally", "heads", "fold", "next", "tomorrow
 
 def test_the_parts_that_decided_for_him_are_gone_and_nothing_reads_them():
     p = F.payload()
-    assert set(p) == {"as_of", "stale_after", "date", "day", "heading", "left", "held", "done", "calendar",
+    assert set(p) == {"as_of", "stale_after", "date", "heading", "left", "held", "done", "calendar",
                       "calendar_not_read",
-                      "reports", "sky", "commute"}
+                      "reports", "forecast", "commute"}
     assert not set(GONE) & set(p)
     src = (REPO / "preprocessor" / "home_screen.py").read_text()
     for name in ("def leads(", "def next_gap(", "def evening(", "def for_now(", "def since(", "def greeting_prompt(",
@@ -298,7 +298,7 @@ def test_today_goes_out_of_date_at_midnight_or_an_events_edge():
     assert H.build(src)["stale_after"] == F.at(0, 0, 1)
 
 
-# ── the sky's own reading of the day (mode) ──────────────────────────
+# ── the forecast line's own reading of the day (mode) ──────────────────────────
 
 def test_out_of_office_with_no_word_is_a_vacation_and_a_conference_is_travel():
     src = F.sources()
@@ -510,7 +510,7 @@ def test_home_moves_when_the_ledger_is_written_and_not_when_it_is_read(tmp_path,
 def test_each_payload_word_is_plain():
     for state in F.STATES:
         p = F.payload(state)
-        words = [p["heading"], p["day"]] + [x["why"] for x in p["left"]]
+        words = [p["heading"]] + [x["why"] for x in p["left"]]
         words += [x["label"] for x in p["left"] + p["held"]] + [x.get("detail", "") for x in p["left"]]
         for w in words:
             plain(w)

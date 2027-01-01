@@ -580,7 +580,7 @@ ID_PATH_HOSTS = ("docs.google.com", "drive.google.com", "github.com", "gitlab.co
 # spike, an unusual volume, a new host's volume); one more is. Matched
 # exactly. Every URL check still runs on each request.
 SERVICE_HOSTS = {
-    "api.open-meteo.com": 120,   # the sky's weather (sky.py): a few an hour
+    "api.open-meteo.com": 120,   # the forecast line's weather (sky.py): a few an hour
 }
 
 

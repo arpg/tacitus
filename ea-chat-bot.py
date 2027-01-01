@@ -184,7 +184,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _web.settings_pages["passkey"] = _gate_passkey_page.PasskeySettings(_web)
         _web.passkey_origins = _gate_passkey_page.origins  # where Send works, in /api/me
         _web.settings_pages["home"] = _home_screen.HomeSettings(_web)
-        # The sky tile on Home (docs/webchat.md, The sky): its part of
+        # The forecast line on Today (docs/webchat.md, Weather): its part of
         # Home's Settings page, in the owner-private sky.json.
         import sky as _sky  # noqa: PLC0415  (preprocessor/ on sys.path: the module home_screen uses)
         _web.settings_pages["sky"] = _sky.SkySettings(_web)

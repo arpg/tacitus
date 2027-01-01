@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the table Home's sky matches its scenery from, offline:
-preprocessor/sky_places.bin (docs/webchat.md, The sky; sky.scenery_for,
-sky.zones).
+"""Builds the places table shipped with Tacitus, offline:
+preprocessor/sky_places.bin (docs/webchat.md, Weather). sky.zones reads its
+time zones; nothing reads its cities, land and dry climates now.
 
 Four layers, from open data, kept small (the standard library reads them):
 

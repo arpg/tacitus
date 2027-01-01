@@ -397,7 +397,7 @@ you must publish your changes under the same license. The authors may
 also offer Tacitus under other terms, so contributions come in under the
 contributor license in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Map data. The table Home's sky matches its scenery from
+Map data. The places table shipped with Tacitus
 (`preprocessor/sky_places.bin`, built by `scripts/sky_places.py`) is made
 from [Natural Earth](https://www.naturalearthdata.com/) populated places
 and land (public domain) and from Beck, H.E., N.E. Zimmermann, T.R.
@@ -405,4 +405,9 @@ McVicar, N. Vergopolan, A. Berg and E.F. Wood, *Present and future
 Köppen-Geiger climate classification maps at 1-km resolution*, Scientific
 Data 5, 180214 (2018), under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Tacitus keeps
-only its 0.5 degree present-day map, reduced to desert and steppe.
+only its 0.5 degree present-day map, reduced to desert and steppe. The
+airports table (`preprocessor/sky_airports.tsv`, built by
+`scripts/sky_airports.py`) is made from
+[OurAirports](https://ourairports.com/data/) (public domain): the large
+airports with scheduled flights, each with its code, its place and its
+town.

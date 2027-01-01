@@ -109,10 +109,6 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
   min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 #today-title { margin: 0; font-size: 16px; }
 #today-close { display: none; }
-#chat-sky { flex: none; container-type: inline-size; isolation: isolate; overflow: hidden; }
-#chat-sky > .h-hello { margin: 0 auto; padding-inline: 16px; max-width: 760px; }
-#chat-sky > .h-hello.scene { padding-bottom: 48px; }
-#chat-sky > .h-hello:not(.scene) { padding-bottom: 8px; }
 body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { display: none; }
 
 .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
@@ -818,8 +814,6 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   #today-tray #threads { flex: 1; border: 0; }
   body.kb #today-tray[open] { height: var(--app-h, 100dvh); border-radius: 0; }
   #today-close { display: inline-flex; }
-  #chat-sky .h-greet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  body.low #chat-sky { display: none; }
   body.low #channels { flex-wrap: nowrap; padding-bottom: 4px; }
   body.low #channels > .brand { flex: none; }
   body.low #chips { order: 0; flex: 1 1 0; margin: 0; padding: 4px 2px; }
@@ -858,7 +852,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
    Today its slim column at the right, wherever the fold falls (docs/webchat.md, Today beside chat). */
 
 /* Give the composer all of the visual viewport while the keyboard is up. */
-body.talk-full #channels, body.talk-full #threads, body.talk-full #chat-sky { display: none; }
+body.talk-full #channels, body.talk-full #threads { display: none; }
 body.talk-full #thread { grid-area: 1 / 1 / -1 / -1; }
 body.talk-full #thread > .bar { flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
 body.talk-full .t-heads { flex-basis: auto; }
@@ -912,9 +906,10 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
 #notify-row { font-weight: 600; }
 #notify-rows, #home-rows, #sky-rows, #tr-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
 #notify-rows li, #home-rows li, #sky-rows li, #tr-rows > li { display: grid; gap: 4px; justify-items: start; } /* the quiet-hours name above its choice */
-#notify-rows .toggle, #home-rows .s-name, #sky-rows .s-name, #tr-rows .s-name { font-weight: 600; }
+#notify-rows .toggle, #home-rows .s-name, #sky-rows :is(.s-name, .toggle), #tr-rows .s-name { font-weight: 600; }
 #notify-rows p, #home-rows p, #sky-rows p, #tr-rows p { margin: 0; font-size: 13px; color: var(--muted); }
-#notify-note:empty, #home-note:empty, #tr-note:empty, #sky-note:empty, #sky-matched:empty, #sky-following:empty { display: none; }
+#notify-note:empty, #home-note:empty, #tr-note:empty, #sky-note:empty, #sky-following:empty { display: none; }
+#sky-rows:has([name="weather"]:not(:checked)) > li + li { display: none; } /* Weather off: its switch alone */
 #sky-place { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; justify-self: stretch; }
 #sky-place label { display: grid; gap: 2px; min-width: 0; font-size: 13px; color: var(--muted); }
 #sky-place label:first-child { grid-column: 1 / -1; }
@@ -1097,8 +1092,8 @@ button.chip { cursor: pointer; }
 @media (pointer: coarse) { #light-nav { width: 44px; height: 44px; } :is(.cond, #status-history-list) summary { padding-block: 13px; } :is(.cond-acts .btn, #status-health) { min-height: 44px; } }
 @media (min-width: 600px) { #status { width: min(calc(100% - 32px), 480px); } }
 
-/* Today (the Home pane): the date and one count line over chat, and in its pane one ranked list, each row with its
-   urgency edge as a request's block, then each part under it folded to a line: Later, Done today, the calendar,
+/* Today (the Home pane): the forecast line where weather is on, the count line, then one ranked list, each row with
+   its urgency edge as a request's block, then each part under it folded to a line: Later, Done today, the calendar,
    To read. A project's colour narrows it to that project. */
 
 .h-area { container-type: inline-size; }
@@ -1106,20 +1101,10 @@ button.chip { cursor: pointer; }
 .h-main, .h-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
 .h-hello { padding: 8px 4px 0; }
 .h-page > .h-hello { grid-column: 1 / -1; }
-.h-day { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .h-greet { margin: 2px 0 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; overflow-wrap: anywhere; }
-.h-count-line { font-size: 15px; font-weight: 600; } /* Today's heading over chat: the date and one count line, plain */
-@media (min-width: 900px) { #threads .h-count-head { display: none; } } body.side #threads .h-count-head { display: none; } /* said over chat */
-/* The sky (docs/webchat.md, The sky): the place, the temperature and the line at the right of the day, over the
-   scene behind the top of Home, which sky.css places and colours. */
-.h-hello { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
-.h-hello > * { grid-column: 1 / -1; }
-.h-hello > .h-day { grid-column: 1; grid-row: 1; align-self: end; }
-.h-sky { grid-column: 2; grid-row: 1; display: grid; align-content: center; min-height: 44px; margin: 0; padding: 0;
-  border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; line-height: 1.3; text-align: right; }
-.sky-words { display: grid; max-width: 150px; white-space: nowrap; }
-.sky-words > span { overflow: hidden; text-overflow: ellipsis; }
-.sky-words b { margin-right: 4px; color: var(--text); font-size: 17px; }
+/* The forecast (docs/webchat.md, Weather): one quiet line at the top of Today; a button ("Where am I?") on a trip with no place. */
+.h-fore { margin: 0; padding: 8px 4px 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; line-height: 18px; text-align: start; }
+button.h-fore { min-height: 44px; padding-block: 0; cursor: pointer; } .h-hello > .h-fore { padding: 0 0 4px; }
 .sky-ask { color: var(--accent); font-weight: 600; }
 .h-card { margin: 0; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l);
   box-shadow: var(--shadow-sm); min-width: 0; }
@@ -1211,7 +1196,7 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-side > details.h-card > summary { margin: 0; } .h-side > .h-card + .h-card { padding-top: 12px; border-top: 1px solid var(--border); }
 .h-side > .h-card h2 { color: var(--muted); font-size: 13px; }
 @container (min-width: 740px) {
-  .h-greet { max-width: 760px; font-size: 19px; } .h-count-line { font-size: 16px; }
+  .h-greet { max-width: 760px; font-size: 19px; }
 }
 @media (hover: hover) {
   .h-block:not(.sel):hover { border-color: var(--border-strong); box-shadow: var(--shadow); }

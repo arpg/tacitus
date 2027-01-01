@@ -85,15 +85,15 @@ def card(states=("prepared",) * 3, files=(True, True, True), now=None) -> dict:
 
 
 def home(commute=None, now=None) -> dict:
-    """Home at 7:30 in the morning with the sky beside the day, as the bot
-    builds it, and the commute card where build places it."""
+    """Home at 7:30 in the morning with weather on, as the bot builds it,
+    and the commute card where build places it."""
     import webui_stub_server as W
     src = F.sources("normal", dm=W.DM, main=W.MAIN)
     src.now = at(7, 30) if now is None else now
     src.commute = commute or {}
     src.cases = []  # no work cases: the case store is not read
     p = H.build(src)
-    p["sky"] = tile(NOON, state("sky"))
+    p["forecast"] = tile(NOON, state())
     return p
 
 

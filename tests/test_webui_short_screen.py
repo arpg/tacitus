@@ -134,7 +134,6 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     holds(page, talk_fills, kb)
     expect(peek).to_be_hidden()
     expect(page.locator("#channel-list")).to_be_hidden()
-    expect(page.locator(".h-greet")).to_be_hidden()
     expect(page.locator("#text")).to_be_focused()
     if width < 560:  # the topic's state buttons wait for the keyboard to go down
         expect(page.locator("#thread-state")).to_be_hidden()
@@ -143,8 +142,6 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     wait_for(lambda: "talk-full" not in page.evaluate("document.body.className"))
     expect(page.locator("#channel-list")).to_be_visible()
     expect(peek).to_be_visible(visible=tray)
-    if width >= 900 or height >= 480:
-        expect(page.locator("#chat-sky .h-greet")).to_be_visible()
     expect(page.locator("#messages")).to_be_visible()
     assert not errors, errors
 
@@ -263,7 +260,6 @@ def test_an_items_thread_takes_the_screen_and_with_the_keyboard_up_all_it_leaves
 def test_under_480px_tall_chat_keeps_the_composer_and_today_available(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 594, 360)
-    expect(page.locator("#chat-sky")).to_be_hidden()
     expect(page.locator("#messages")).to_be_visible()
     expect(page.locator("#composer")).to_be_in_viewport(ratio=1)
     page.locator("#messages .trow .rline").last.click()
