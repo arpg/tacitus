@@ -495,8 +495,8 @@ A needs row is the same as a threads row, with `"channel_name": "dm"`.
 
 ## The app
 
-- **Sticker** on each thread card: top-right beside the time. `needs_you` in the accent colour with
-  weight, `waiting` in the warn colour, `working` muted with a small pulse (none under reduced
+- **Sticker** on each thread card: top-right beside the time. `needs_you` filled in the orange with
+  weight (docs/webchat.md, One orange), `waiting` in the ink on the wash, `working` muted with a small pulse (none under reduced
   motion), `done` muted with a check. `none` shows nothing. The reason is the card's `title`
   attribute and is read by screen readers.
 - **What waits on the owner** is on Today, one ranked list from `/api/home` (docs/webchat.md,
@@ -504,7 +504,7 @@ A needs row is the same as a threads row, with `"channel_name": "dm"`.
   "Older" shelf. A conversation folded at
   Today's foot (Still open) has one button, "Done with the N conversations". This button asks once
   and then posts `done` to the state route for each conversation, one at a time.
-- **A stale sticker** is muted (no accent, no amber) and says how long the state has waited: "Needs
+- **A stale sticker** is muted (grey on the wash, no orange) and says how long the state has waited: "Needs
   you · 9 days", "Waiting · 16 days", in every list.
 - **Filter chips** at the top of a channel's thread list: All, Needs you, Waiting, Done. The choice
   is per browser (localStorage), default All.

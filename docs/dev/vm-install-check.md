@@ -191,7 +191,7 @@ keeps the last reports (`--keep`, default 8) in
 `~/.ea-private/install-check/reports/`, writes one line to
 `~/.ea-private/logs/install-check-<date>.log` and records the verdict in the
 record of scheduled runs, job `install-check`. The status light shows one
-yellow entry, "Install check failed", with the failing step ids, until a
+warning entry, "Install check failed", with the failing step ids, until a
 later run is green. It posts nothing to the chat and pushes nothing.
 
 The target is a name in `~/.ea-private/install-check-targets.json`, a file

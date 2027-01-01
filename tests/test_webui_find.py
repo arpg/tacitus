@@ -46,6 +46,9 @@ def test_the_box_names_each_kind_and_opens_a_message_at_its_hit(app):
     todo = page.locator(".f-row.f-items")
     expect(todo.locator(".f-title")).to_have_text("Travel budget estimate")
     expect(todo.locator(".f-tag")).to_have_text("Waiting")
+    # The pill keeps its shape on the highlighted row, whose fill is the wash the pill has elsewhere.
+    wait_for(lambda: todo.evaluate(
+        "(r) => r.matches('.on') && getComputedStyle(r).backgroundColor !== getComputedStyle(r.querySelector('.f-tag')).backgroundColor"))
     expect(page.locator(".f-row.f-messages mark")).to_have_text("budget")
     expect(rows(page).last).to_have_class(re.compile("f-ask"))
     expect(rows(page).last.locator(".f-title")).to_have_text("Ask Tacitus: “budget”")

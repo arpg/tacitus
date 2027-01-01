@@ -186,7 +186,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .btn:disabled, select:disabled { opacity: .5; cursor: default; }
 .btn.small { padding: 5px 12px; min-height: 32px; font-size: 14px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-.btn.danger { color: var(--danger); border-color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+.btn.danger { color: var(--danger); border-color: var(--danger); }
 .btn.primary.danger { background: var(--danger); color: var(--accent-text); }
 .btn.plain { border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
 #new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; flex-shrink: 0; }
@@ -206,7 +206,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
 }
 .icon:active, .btn:not(.primary):active { background: var(--hover); }
 .btn:active { transform: scale(.98); }
-.btn.primary:active { filter: brightness(.92); }
+.btn.primary:active { filter: opacity(.9); }
 :is(.h-list .h-block:not(.sel), :is(#find, #explorer) .f-row):active:not(:has(button:active)), #chips .chip:not(.on):active, #recent .rc:active, .trow:active:not(:has(:is(.card, button):active)) .rline { background: var(--hover); transition: background-color .15s, border-color .15s; } /* under a finger, as a button; nothing at rest */
 .trow:active:not(:has(:is(.card, button):active)) .rline { border-color: var(--border-strong); } /* on the page's own ground that tint is faint: the line's edge too */
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -431,7 +431,7 @@ th { background: var(--code-bg); font-weight: 600; }
   padding: 12px 16px 14px;
   box-shadow: inset 3px 0 0 var(--u-calm);
 }
-.card:has(.card-actions, .answer-ctl) { box-shadow: inset 3px 0 0 var(--wait); }
+.card:not([data-undo]):has(.card-actions, .answer-ctl) { box-shadow: inset 3px 0 0 var(--wait); }
 .card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn { border-color: var(--wait); background: var(--wait); color: var(--wait-text); }
 .card-title { font-weight: 600; font-size: 16px; line-height: 1.3; margin-bottom: 8px; }
 .card-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 4px 12px; margin: 8px 0; }
@@ -565,7 +565,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 #send svg { width: 20px; height: 20px; }
 #text:placeholder-shown + #send { background: transparent; color: var(--accent); }
 #send:active { transform: scale(.92); }
-#text::placeholder { color: var(--muted); }
+::placeholder, #text::placeholder { color: var(--muted); }
 #composer-note { flex-basis: 100%; color: var(--muted); font-size: 13px; padding: 0 8px; }
 #composer-note:empty { display: none; }
 /* Files waiting for Send: a chip each over the field, the send button filled as for text; a file
@@ -862,7 +862,7 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
   #chips .chip:not(.on):hover { border-color: var(--muted); } /* the edge only: a filled chip is the picked one */
   .trow:hover .rline { border-color: var(--border); background: var(--panel); }
   a.file-link:hover { border-color: var(--border-strong); }
-  .btn.primary:hover, #send:hover { filter: brightness(1.08); }
+  .btn.primary:hover, #send:hover { filter: opacity(.9); }
   .example:hover { filter: brightness(.96); }
   .btn.plain:hover, #attach:hover { color: var(--text); }
   .text a:hover, .card a:hover { text-decoration-thickness: 2px; }
@@ -1237,7 +1237,7 @@ body.kb :is(#ex-by, .ex-foot) { display: none; } /* the keyboard up: the field a
 :is(#find, #explorer) .f-title { font-weight: 600; } #find .f-messages .f-title { font-weight: 400; }
 :is(#find, #explorer) .f-detail { color: var(--muted); font-size: 13px; }
 #find .f-tag { flex: none; padding: 1px 8px; border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 600; }
-#find .f-tag:is(.open, .waiting) { color: var(--text); }
+#find .f-tag:is(.open, .waiting) { color: var(--text); } #find .f-row:is(.on, :hover) .f-tag { background: var(--bg); }
 #find .f-ask { margin-top: 6px; border-top: 1px solid var(--border); border-radius: 0 0 var(--r-m) var(--r-m); }
 #find .f-ask .f-title { color: var(--accent); }
 @media (max-width: 600px) {

@@ -1039,7 +1039,7 @@ he can answer (the housekeeping's).
 | An outbound review with requests to look at | `scripts/outbound-review.py` | must read: a warning ("Web requests to check"), Got it; no push |
 | The persistence watch; an instruction file that a Codex run left | `scripts/persistence-digest.py`, `instruction_files.py` | must read: a warning, Got it; no push |
 | A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | must read: a warning ("Your rules changed"), Got it; no push; a setting the learner moved is a line in the script's log |
-| Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a yellow condition where the eval switch is on |
+| Full-mode and remote briefing evals that failed, flaked or could not run | `tests/evals/run_full_if_changed.sh` | a diagnostic (below): "Self-test report", "Self-test case missed once" or "A self-test could not run" (a usage limit, informational); a confirmed failure is a warning condition where the eval switch is on |
 | Release tests that are not green, or that a usage limit stopped | `tests/release/run_release.py --alert` | a diagnostic (below); a run a usage limit stopped is "A self-test could not run", informational |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | a diagnostic (below) |
 | A closure signal that now closes or proposes | `closure_policy.py` | a diagnostic (below) |
@@ -3410,7 +3410,9 @@ them and holds each pair to its contrast.
 - the Needs you sticker on a conversation's line;
 - the left edge of a Today row that is due soon or overdue, and the word
   Soon or Overdue in an open item's header; a calm row's edge is grey;
-- the left edge of a card that has a button or an answer to give;
+- the left edge of a card that has a button or an answer to give; a note
+  whose one button undoes what is done (the bot's `undo` mark) does not
+  wait, and its edge is grey;
 - the one button that sends or creates on a card with the lock (Action
   requests): Send, Create, Publish. The welcome's sample card shows both.
 
@@ -3422,7 +3424,10 @@ A warning that does not wait on the owner is the ink with its word or its
 shape. Red is for a step that deletes (Archive, Delete, Remove) and for
 what failed (an error line, the light's red disc). A project's colour is
 data and stays: its square, the tint and ring of its picked chip, the
-line under the bar.
+line under the bar. No rule blends two of these into another colour, and
+a field's hint is the grey, never the browser's own. Under a mouse or a
+finger a filled button lets a tenth of the ground through, so the near
+black of the light theme answers as the cream of the dark one does.
 
 ## Unread
 

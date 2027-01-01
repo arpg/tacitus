@@ -6,7 +6,7 @@
 One run: reset the named test machine, run scripts/dev/vm_install_check.py
 against it, keep the last N reports, and record the verdict in the owner's
 record of scheduled runs (job `install-check`), where the status light reads
-it: one yellow entry with the failing step ids, cleared by the next green
+it: one warning entry with the failing step ids, cleared by the next green
 run. It posts nothing to the chat and pushes nothing.
 
 The target is a name in the owner's private targets file,
