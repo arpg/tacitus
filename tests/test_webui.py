@@ -14,12 +14,14 @@ The app's browser tests are in tests/test_webui_<area>.py, a file per area
 fixtures in tests/webui_browser.py; the wall runs those files side by side.
 """
 import json
+import math
 import re
 import struct
 import sys
 import zlib
 from html.parser import HTMLParser
 from pathlib import Path
+from xml.etree import ElementTree
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -148,24 +150,106 @@ def test_the_manifest_names_its_icons():
     assert f"--bg: {man['background_color']};" in dark and f"--panel: {man['theme_color']};" in dark
 
 
-def test_the_home_screen_icons_are_opaque_and_the_maskable_one_padded():
-    black = (0, 0, 0)
-    gold = (207, 184, 124)
-    w, h, ctype, chunks, rows = _png(WEBUI / "icon-180.png")
-    assert (w, h) == (180, 180) and ctype == 2 and b"tRNS" not in chunks  # iOS shows no alpha
-    assert tuple(rows[0][:3]) == black and tuple(rows[-1][-3:]) == black
-    w, h, ctype, chunks, rows = _png(WEBUI / "icon-maskable-512.png")
-    assert (w, h) == (512, 512) and ctype == 2 and b"tRNS" not in chunks
-    outside, glyph = [], 0
-    for y, row in enumerate(rows):
-        for x in range(w):
-            px = tuple(row[3 * x:3 * x + 3])
-            if px == gold:
-                glyph += 1
-            if (x + .5 - w / 2) ** 2 + (y + .5 - h / 2) ** 2 > (.4 * w) ** 2 and px != black:
-                outside.append((x, y))
-    # The glyph sits inside the safe zone, the circle of radius 40% that every mask keeps.
-    assert glyph > 10000 and not outside, outside[:5]
+# The mark is a capital T and a full stop, in two inks on a black ground.
+# favicon.svg is the one drawing, in a 512 box; each PNG is that drawing at
+# its size. Each shape's tag and every attribute it has, in order. The T is
+# one outline. As a bar and a stem that overlap, a browser paints the overlap
+# twice where the T's top edge falls inside a pixel, and the T shows a lighter
+# tick above its stem.
+BLACK, CREAM, ORANGE = (0, 0, 0), (0xE8, 0xE2, 0xD0), (0xFF, 0x7A, 0x1A)
+MARK = [
+    ("rect", {"width": "512", "height": "512", "fill": "#000000"}),  # the ground
+    ("path", {"d": "M120 132h224v48h-88v200h-48v-200h-88z", "fill": "#e8e2d0"}),  # the T
+    ("circle", {"cx": "368", "cy": "352", "r": "28", "fill": "#ff7a1a"}),  # the full stop
+]
+# The T the outline goes round: a bar and a stem, each (x, y, width, height). The full stop: (cx, cy, r).
+BAR, STEM = (120, 132, 224, 48), (208, 132, 48, 248)
+STOP = tuple(int(MARK[2][1][k]) for k in ("cx", "cy", "r"))
+# The safe zone: the circle of radius 40% of the width that every mask of a maskable icon keeps.
+SAFE = .4
+
+
+def _corners(d: str) -> list[tuple[int, int]]:
+    """The corners, in order, of a closed path of level and upright lines."""
+    assert re.fullmatch(r"M\d+ \d+([hv]-?\d+)+z", d), d
+    x, y = (int(n) for n in re.match(r"M(\d+) (\d+)", d).groups())
+    out = [(x, y)]
+    for way, n in re.findall(r"([hv])(-?\d+)", d):
+        x, y = (x + int(n), y) if way == "h" else (x, y + int(n))
+        out.append((x, y))
+    return out
+
+
+def _thinned(px: tuple, ink: tuple) -> bool:
+    """A pixel is this ink, whole or thinned toward the black ground (the
+    edge of a shape). A colour brighter than the ink is not."""
+    k = px[0] / ink[0]
+    return k <= 1 and all(abs(px[i] - k * ink[i]) <= 2 for i in range(3))
+
+
+def _drawn(x: float, y: float, grow: float) -> tuple | None:
+    """The ink the drawing has at a point of the 512 box, with each shape
+    grown by `grow` (shrunk when it is negative); None for the ground."""
+    if any(bx - grow <= x <= bx + bw + grow and by - grow <= y <= by + bh + grow for bx, by, bw, bh in (BAR, STEM)):
+        return CREAM
+    return ORANGE if math.hypot(x - STOP[0], y - STOP[1]) <= STOP[2] + grow else None
+
+
+def test_the_favicon_is_the_mark_and_nothing_else():
+    root = ElementTree.fromstring(read("favicon.svg"))
+    svg = "{http://www.w3.org/2000/svg}"
+    assert root.tag == svg + "svg" and dict(root.attrib) == {"viewBox": "0 0 512 512"}
+    # No gradient, no outline and no rounded end: the three shapes, each with these attributes and no other.
+    assert [(el.tag.removeprefix(svg), dict(el.attrib)) for el in root.iter() if el is not root] == MARK
+    assert {tuple(bytes.fromhex(a["fill"][1:])) for _tag, a in MARK} == {BLACK, CREAM, ORANGE}
+    # The path goes once round the bar and the stem, clockwise from the bar's top left.
+    t, (bx, by, bw, bh), (sx, sy, sw, sh) = _corners(MARK[1][1]["d"]), BAR, STEM
+    assert t == [(bx, by), (bx + bw, by), (bx + bw, by + bh), (sx + sw, by + bh), (sx + sw, sy + sh), (sx, sy + sh),
+                 (sx, by + bh), (bx, by + bh)] and sy == by
+    # The T and the full stop keep inside the safe zone, so the same drawing is the maskable icon.
+    far = [math.hypot(x - 256, y - 256) for x, y in t] + [math.hypot(STOP[0] - 256, STOP[1] - 256) + STOP[2]]
+    assert max(far) < SAFE * 512, max(far)
+
+
+def test_the_home_screen_icons_are_the_mark_opaque_and_inside_the_safe_zone():
+    # The share of an icon each ink covers in the drawing: the T (its bar, and the stem under the bar), the full stop.
+    t_share, stop_share = (224 * 48 + 48 * 200) / 512 ** 2, math.pi * 28 ** 2 / 512 ** 2
+    for name, size in (("icon-180.png", 180), ("icon-192.png", 192), ("icon-512.png", 512),
+                       ("icon-maskable-512.png", 512)):
+        w, h, ctype, chunks, rows = _png(WEBUI / name)
+        assert (w, h) == (size, size) and ctype == 2 and b"tRNS" not in chunks, name  # iOS shows no alpha
+        assert tuple(rows[0][:3]) == BLACK and tuple(rows[-1][-3:]) == BLACK, name
+        whole, other, outside, moved, step = {CREAM: 0, ORANGE: 0}, [], [], [], 512 / w
+        for y, row in enumerate(rows):
+            for x in range(w):
+                px, at = tuple(row[3 * x:3 * x + 3]), ((x + .5) * step, (y + .5) * step)
+                # A pixel and a half inside a shape is that ink, whole; as far clear of both shapes, the ground;
+                # between the two (an edge), the ground or that shape's ink, whole or thinned.
+                inside, near = _drawn(*at, -1.5 * step), _drawn(*at, 1.5 * step)
+                if px != (inside or BLACK) and not (near and not inside and _thinned(px, near)):
+                    moved.append((x, y, px))
+                if px == BLACK:
+                    continue
+                ink = next((i for i in (CREAM, ORANGE) if _thinned(px, i)), None)
+                if ink is None:
+                    other.append((x, y, px))
+                elif px == ink:
+                    whole[ink] += 1
+                if (x + .5 - w / 2) ** 2 + (y + .5 - h / 2) ** 2 > (SAFE * w) ** 2:
+                    outside.append((x, y))
+        # A black ground, cream and orange, and no other colour.
+        assert not other, (name, other[:5])
+        # Each shape is where the drawing has it, to a pixel and a half.
+        assert not moved, (name, moved[:5])
+        # Nothing but the ground is outside the safe zone; iOS and a mask cut nothing off the mark.
+        assert not outside, (name, outside[:5])
+        # Both inks are there, as much of each as the drawing has (a pixel on an edge is not whole).
+        assert .9 * t_share < whole[CREAM] / (w * h) <= t_share, (name, whole)
+        assert .8 * stop_share < whole[ORANGE] / (w * h) <= stop_share, (name, whole)
+        # The drawing, at this size: the stem, the bar's left end, the full stop, the ground between them.
+        for (x, y), ink in (((232, 256), CREAM), ((132, 156), CREAM), ((368, 352), ORANGE), ((300, 352), BLACK)):
+            i = x * w // 512
+            assert tuple(rows[y * h // 512][3 * i:3 * i + 3]) == ink, (name, x, y)
 
 
 def test_the_head_makes_an_installable_app():
