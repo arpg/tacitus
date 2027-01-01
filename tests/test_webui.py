@@ -219,31 +219,68 @@ def _contrast(a: str, b: str) -> float:
 
 
 def test_the_colours_meet_wcag_aa_in_both_themes():
-    """Text 4.5:1 on every surface it sits on (WCAG AA), the status dots
-    3:1 on the panel; the white of a badge and the text of a primary
-    danger button are the colours the rules use."""
+    """Text 4.5:1 on every surface it sits on (WCAG AA), a mark 3:1 (the
+    status shapes, the strong line that edges an overlay and a calm row);
+    the text of a badge, of Needs you and of a primary danger button are
+    the colours the rules use."""
     css = read("app.css")
-    assert re.search(r"\.badge \{[^}]*\bcolor: #fff;", css)
+    assert re.search(r"\.badge \{[^}]*\bbackground: var\(--wait\); color: var\(--wait-text\);", css)
     assert ".btn.primary.danger { background: var(--danger); color: var(--accent-text); }" in css
     assert "#text::placeholder { color: var(--muted); }" in css
     text = [("text", s) for s in ("bg", "panel", "own", "accent-soft", "hover", "code-bg")]
     text += [("muted", s) for s in ("bg", "panel", "own", "accent-soft", "hover", "code-bg")]
     text += [("accent", "bg"), ("accent", "panel"), ("accent", "own"), ("accent-text", "accent"),
-             ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("#ffffff", "badge")]
+             ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("danger", "hover")]
+    # The orange, as a word's ground and as a mark on the ground and the wash.
+    text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
     # The stickers (Needs you, Waiting, Working and Done), New topic, and the picked colour Everything.
     text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft"), ("panel", "text")]
-    for rule in (".st-needs_you { background: var(--accent); color: var(--accent-text);",
+    for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
                  "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
                  "#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
         assert rule in css, rule
+    marks = [(a, s) for a in ("ok", "warn", "border-strong", "u-calm") for s in ("panel", "hover")]
     for theme, v in _theme_colours().items():
         def ratio(a, b):
             return _contrast(v.get(a, a), v.get(b, b))
         low = [(a, b, round(ratio(a, b), 2)) for a, b in text if ratio(a, b) < 4.5]
-        low += [(a, "panel", round(ratio(a, "panel"), 2)) for a in ("ok", "warn") if ratio(a, "panel") < 3]
+        low += [(a, b, round(ratio(a, b), 2)) for a, b in marks if ratio(a, b) < 3]
         assert not low, (theme, low)
+
+
+# What the orange marks, and nothing else: the number that waits, Needs you,
+# a row that is due soon or overdue, a card that waits for a tap, and the one
+# button of a locked card that sends or creates (docs/webchat.md, One orange).
+ORANGE = {".req:is(.u-soon, .u-overdue)", ".h-block:is(.u-soon, .u-overdue):hover", ".req-flag", ".st-needs_you", ".badge",
+          ".card:has(.card-actions, .answer-ctl)", ".w-card",
+          '.card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn'}
+
+
+def test_one_orange_one_ground_and_no_raised_box():
+    """The palette is one ground, one wash, one ink, one grey and one orange
+    in each theme: the orange is a token of its own that only the rules for
+    what waits on the owner read, every other name shares one of the other
+    values or is the one red, and no box is raised by a shadow (an inset
+    edge and a ring drawn with no blur stay)."""
+    css = read("app.css")
+    rules = [(" ".join(sel.split()), body) for sel, body in re.findall(  # every rule, those inside an @media too
+        r"([^{}]+?)\s*\{([^{}]*)\}", re.sub(r"(?s)/\*.*?\*/", "", css[css.index("* { box-sizing"):]))]
+    assert {sel for sel, body in rules if "var(--wait" in body} == ORANGE
+    assert "--shadow" not in css
+    for sel, body in rules:
+        for shadow in re.findall(r"box-shadow: ([^;]+);", body):
+            while "(" in shadow:  # a colour's own commas are not the list's
+                shadow = re.sub(r"\([^()]*\)", "", shadow)
+            for part in map(str.strip, shadow.split(",")):
+                assert part == "none" or part.startswith("inset ") or re.match(r"0 0 0 [\d.]+px ", part), (sel, part)
+    for theme, v in _theme_colours().items():
+        ground, wash, ink, grey = v["bg"], v["hover"], v["text"], v["muted"]
+        same = {"panel": ground, "accent-text": ground, "wait-text": ground, "accent": ink, "warn": ink, "warn-text": ink,
+                "ok": grey, "own": wash, "code-bg": wash, "accent-soft": wash, "warn-soft": wash, "u-calm": v["border-strong"]}
+        assert {k: v[k] for k in same} == same, theme
+        assert len(set(v.values())) == 8, (theme, sorted(set(v.values())))  # ground, wash, ink, grey, two lines, the orange, the red
 
 
 def test_the_service_worker_never_caches_the_api():

@@ -54,7 +54,7 @@ Every run is one line in <private_dir>/remote-llm/briefing-reviews.jsonl
 the last prompt and answer are in briefing-review-latest.json beside it.
 briefing-review-state.json counts each day's live checks; the status
 light reads it (`failing_days`), and a check that failed on FAIL_DAYS
-days in a row turns the light yellow.
+days in a row turns the light to a warning.
 
 With the work record on (item_work.py), the review call carries each
 packet item with its keep level and the view it got (full, summary, the

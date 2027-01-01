@@ -74,9 +74,9 @@ def _shape(page, sel):
 
 
 def test_the_light_says_each_level_in_shape_and_words_and_follows_the_bot(app):
-    """Green is a ringed check, yellow a triangle, red a filled circle with
-    a mark; the label says the bot's line. A `light` event redraws it. The
-    light carries the connection: the dot leaves while it shows, it pulses
+    """All good is a grey ringed check, a warning a triangle in the ink, a
+    problem a red filled circle with a mark; the label says the bot's line.
+    A `light` event redraws it. The light carries the connection: the dot leaves while it shows, it pulses
     while the stream opens again, and a stream that stays down leaves a
     dashed ring that says it cannot know."""
     from playwright.sync_api import expect
@@ -222,8 +222,8 @@ def test_the_history_says_what_since_when_how_long_and_how_it_ended(app):
 
 def test_what_came_and_went_marks_the_light_quietly_until_the_sheet_opens(app):
     """A condition that came and went while he was away leaves a quiet dot
-    on the light (the light's colour is still the level's, never a red
-    badge) and words in its label; opening the sheet tells the bot, and the
+    on the light in the ink (the light's colour is still the level's; the dot
+    is never the red, nor the orange of a badge) and words in its label; opening the sheet tells the bot, and the
     mark goes on this device and, by the `light` event, on every other."""
     from playwright.sync_api import expect
     page, stub, errors = app(status=summary(cleared=CLEARED, news=2))
@@ -232,9 +232,9 @@ def test_what_came_and_went_marks_the_light_quietly_until_the_sheet_opens(app):
     expect(light).to_have_attribute("aria-label", "Status: All good. 2 new in the history")
     colour = "(v) => { const d = document.body.appendChild(document.createElement('i')); d.style.background = `var(${v})`;" \
              " const c = getComputedStyle(d).backgroundColor; d.remove(); return c; }"
-    accent, danger = page.evaluate(colour, "--accent"), page.evaluate(colour, "--danger")  # settled: the page's own colours
+    accent, danger, wait = (page.evaluate(colour, name) for name in ("--accent", "--danger", "--wait"))  # settled: the page's own colours
     wait_for(lambda: page.evaluate("getComputedStyle($('light-nav'), '::after').backgroundColor"), equals=accent)
-    assert accent != danger  # quiet, never red
+    assert accent not in (danger, wait)  # quiet: never the red, never the orange that waits
     light.click()
     wait_for(lambda: stub.status_seen == 1)
     expect(light).to_have_class("icon light-btn lv-ok")
