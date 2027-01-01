@@ -1,20 +1,25 @@
-"""The sky tile on Home at the bot (preprocessor/sky.py, docs/webchat.md, The
-sky): the sun and the moon worked out here against published times, the
-weather codes drawn from sprites the sheet has, the coordinates that leave
-the machine, the weather kept on disk and how long it shows, no request from
-a resident process or from a test, where the owner is (home, a trip, travel
-mode, the calendar), the payload, the settings page and its file, the
-"Where am I?" route, the CLI, and the sprite sheet itself. Made-up places;
-the reference times are published ones. Every clock is pinned."""
+"""The forecast line at the top of Today, at the bot (preprocessor/sky.py,
+docs/webchat.md, Weather): sunrise and sunset worked out here against
+published times (the line is tonight's after sunset), the coordinates that
+leave the machine, the weather kept on disk and how long its line shows, no
+request from a resident process, from a test or for a place nobody gave,
+weather on by default and a saved "off" kept, where the owner is (home, a
+trip, travel mode, the calendar), where he goes today (a flight on the
+calendar in each form, a trip block on the day it starts, with the phone
+still at home), the weather of home and of a destination kept apart, the
+airports table, the line and the place it names only away
+from home, the payload (no picture, no date, no place label, no sun line),
+the settings page and its file, the "Where am I?" route and the CLI.
+Made-up places; the reference times are published ones. Every clock is
+pinned."""
 from __future__ import annotations
 
 import json
-import re
 import stat
 import sys
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,21 +28,19 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 sys.path.insert(0, str(REPO / "tests"))
-sys.path.insert(0, str(REPO / "scripts"))
 
 import home_fixtures as F  # noqa: E402
 import home_screen as H  # noqa: E402
 import owner_trust  # noqa: E402
 import preferences as P  # noqa: E402
 import sky as K  # noqa: E402
-import sky_sprites as S  # noqa: E402
 from plain_words import JARGON  # noqa: E402
 
 DENVER = ZoneInfo("America/Denver")
 # A made-up home: a place in the mountains with a name nobody lives at.
 HOME = {"name": "Pine Hollow", "lat": 40.0149, "lon": -105.2705, "tz": "America/Denver"}
 NOON = datetime(2026, 3, 24, 13, 10, tzinfo=DENVER).timestamp()       # a spring afternoon
-EVENING = datetime(2024, 1, 15, 19, 30, tzinfo=DENVER).timestamp()    # a growing crescent after dark
+EVENING = datetime(2024, 1, 15, 19, 30, tzinfo=DENVER).timestamp()    # a winter evening, after dark
 DAWN = datetime(2026, 11, 30, 6, 30, tzinfo=DENVER).timestamp()       # a weekday before sunrise
 
 
@@ -102,9 +105,13 @@ def hours(now: float, rows) -> list:
 
 
 def weather(now: float, code: int, t: float, *, wind: float = 8.0, rows=(), age: float = 600,
-            place=HOME) -> dict:
-    return {"key": K.place_key(place["lat"], place["lon"]), "at": now - age, "tried": now - age,
-            "now": {"t": t, "code": code, "wind": wind, "time": now - age}, "hours": hours(now, rows)}
+            place=HOME, beside: dict | None = None, tz: str = "") -> dict:
+    """The weather kept for `place`, as sky-weather.json holds it; `beside`: another place's, kept with it;
+    `tz`: the place's zone, as the weather service named it."""
+    reading = {"at": now - age, "tried": now - age, "now": {"t": t, "code": code, "wind": wind, "time": now - age},
+               "hours": hours(now, rows), **({"tz": tz} if tz else {})}
+    return {"tried": now - age, "places": {**(beside or {}).get("places", {}),
+                                           K.place_key(place["lat"], place["lon"]): reading}}
 
 
 def state(mode="weather", w=None, *, place=HOME, trip=None, temp="F") -> dict:
@@ -123,27 +130,21 @@ def tile(now, st, md=None, **kw):
     return K.tile(src_at(now, st, **kw), md or {"kind": "normal"})
 
 
+def place(now, st, md=None, **kw) -> dict | None:
+    """Where the forecast is for (K.where)."""
+    return K.where(src_at(now, st, **kw), md or {"kind": "normal"}, st)
+
+
+def line(now, st, md=None, **kw) -> str:
+    return tile(now, st, md, **kw)["line"]
+
+
 def plain(text: str) -> None:
     assert not JARGON.search(text), text
     assert "\u2014" not in text and "\u2013" not in text, text
 
 
-# ── the sun and the moon ─────────────────────────────────────────────
-
-@pytest.mark.parametrize("when, age, phase", [
-    ("2024-01-11T11:57", 0, 0),      # new moon
-    ("2024-01-18T03:53", 90, 2),     # first quarter
-    ("2024-01-25T17:54", 180, 4),    # full moon
-    ("2024-02-02T23:18", 270, 6),    # last quarter
-    ("2024-04-08T18:21", 0, 0),      # the new moon of the April 2024 eclipse
-    ("2025-03-14T06:55", 180, 4),    # the full moon of the March 2025 eclipse
-])
-def test_the_moon_is_where_the_almanac_puts_it(when, age, phase):
-    m = K.moon(utc(when))
-    assert abs((m["age"] - age + 180) % 360 - 180) < 1.5
-    assert m["phase"] == phase
-    assert abs(m["lit"] - (1 - __import__("math").cos(__import__("math").radians(age))) / 2) < 0.01
-
+# ── the sun ──────────────────────────────────────────────────────────
 
 def test_solar_noon_follows_the_equation_of_time():
     """The sun is late by about 14 minutes in mid February and early by
@@ -191,200 +192,6 @@ def test_the_clock_says_the_time_as_people_say_it():
     assert K.clock(datetime(2026, 3, 24, 0, 30, tzinfo=DENVER).timestamp(), DENVER) == "12:30 am"
 
 
-# ── the scene: the hour, the body, the layers ────────────────────────
-
-WINTER = datetime(2026, 12, 19, 0, 0, tzinfo=DENVER)  # sunrise 7:18, sunset 4:38; a growing moon, nearly full at night
-
-
-def winter(hh: int, mm: int = 0) -> float:
-    return WINTER.replace(hour=hh, minute=mm).timestamp()
-
-
-@pytest.mark.parametrize("hh, mm, want", [
-    (5, 0, "night"), (6, 40, "dawn"), (7, 30, "dawn"), (8, 10, "day"), (12, 0, "day"), (15, 30, "golden"),
-    (16, 40, "dusk"), (17, 25, "night"), (23, 0, "night")])
-def test_the_sky_turns_dawn_day_golden_dusk_and_night_by_the_sun_there(hh, mm, want):
-    assert K.band(winter(hh, mm), HOME["lat"], HOME["lon"], DENVER) == want
-
-
-def test_the_bands_hold_through_a_polar_day_and_night():
-    north = (78.2, 15.6)
-    summer = datetime(2026, 6, 21, 2, 0, tzinfo=ZoneInfo("Arctic/Longyearbyen")).timestamp()
-    assert K.band(summer, *north, ZoneInfo("Arctic/Longyearbyen")) == "day"
-    assert K.band(winter(12), *north, ZoneInfo("Arctic/Longyearbyen")) == "night"
-
-
-def test_the_sun_rises_at_the_left_stands_highest_at_noon_and_sets_at_the_right():
-    mo = K.moon(winter(12))
-    rise, set_, _ = K.sun_times(WINTER.date(), HOME["lat"], HOME["lon"])
-    early = K.body(rise + 60, HOME["lat"], HOME["lon"], DENVER, mo, 3)
-    noon = K.body(K.solar_noon(WINTER.date(), HOME["lon"]), HOME["lat"], HOME["lon"], DENVER, mo, 3)
-    late = K.body(set_ - 60, HOME["lat"], HOME["lon"], DENVER, mo, 3)
-    assert early[0] == noon[0] == late[0] == "sun"
-    assert early[1] < .01 and early[2] < .05 and abs(noon[1] - .5) < .01 and noon[2] > .99
-    assert late[1] > .99 and late[2] < .05
-
-
-def test_at_night_the_moon_shows_while_it_is_up_and_not_after_it_sets():
-    up = K.body(winter(21), HOME["lat"], HOME["lon"], DENVER, K.moon(winter(21)), 3)
-    assert up[0] == "moon-3" and .4 < up[1] < .7 and up[2] > .9  # a growing moon, high in the south at 9 pm
-    waning = datetime(2026, 12, 3, 21, 0, tzinfo=DENVER).timestamp()  # a moon past last quarter rises after midnight
-    assert K.body(waning, HOME["lat"], HOME["lon"], DENVER, K.moon(waning), 6) == ("", 0.0, 0.0)
-
-
-def test_every_weather_code_hour_and_scenery_draws_layers_the_sheet_has():
-    have = {f"sky.svg#{i}" for i in S.ORDER} | {f"scenery/{k}.svg#{r}" for k, v in K.sceneries().items() for r in v["roles"]}
-    for code, (cover, fall, word) in K.WMO.items():
-        plain(word)
-        for hour in ("dawn", "day", "golden", "dusk", "night"):
-            for scenery in K.sceneries():
-                got = K.scene(scenery, hour, cover, fall, "moon-3", True)
-                ids = got["sky"] + got["land"] + got["drift"] + got["low"] + ([got["body"]] if got["body"] else [])
-                assert set(ids) <= have, (code, hour, scenery, set(ids) - have)
-                assert ("sky.svg#bolt" in got["sky"]) == (fall == "storm"), code
-                assert bool(got["low"]) == bool(fall), code  # what falls falls over the land too
-                if cover in ("clear", "few", "part"):
-                    assert got["body"] == "sky.svg#moon-3" and not got["drift"], code
-                else:
-                    assert got["body"] == "" and "sky.svg#clouds-deck" in got["sky"], code  # a gray sky hides the body
-                assert got["land"][0].startswith(f"scenery/{scenery}.svg#")
-
-
-def test_a_few_skies_compose_as_drawn():
-    roles = {k: v["roles"] for k, v in K.sceneries().items()}
-    sky = lambda *ids: [f"sky.svg#{i}" for i in ids]  # noqa: E731
-    clear_night = K.scene("mountain", "night", "clear", "", "moon-3", True)
-    assert clear_night == {"body": "sky.svg#moon-3", "sky": sky("stars"), "drift": [], "low": [],
-                           "land": [f"scenery/mountain.svg#{r}" for r in roles["mountain"]]}  # the chimney smokes at night
-    assert K.scene("mountain", "day", "sky", "", "sun", True)["sky"] == []  # sun and moon only: a clear sky
-    assert K.scene("mountain", "day", "sky", "", "sun", True)["land"][-1] == "scenery/mountain.svg#window"  # no smoke by day
-    assert K.scene("city", "dusk", "few", "", "", True)["sky"] == sky("star-first", "clouds-few")
-    assert K.scene("desert", "dawn", "clear", "", "sun", True)["sky"] == sky("birds")
-    assert K.scene("desert", "dawn", "clear", "", "sun", False)["sky"] == []  # not every morning
-    assert K.scene("coast", "day", "part", "", "sun", True)["sky"] == sky("clouds-few", "clouds-part")
-    fog = K.scene("mountain", "dawn", "fog", "", "sun", True)
-    assert fog["land"][2] == "sky.svg#fog" and fog["body"] == "" and fog["drift"] == []
-    rain_night = K.scene("coast", "night", "wet", "rain", "moon-3", True)
-    assert rain_night == {"body": "", "sky": sky("clouds-deck", "rain"), "drift": sky("low-clouds"), "low": sky("rain-low"),
-                          "land": [f"scenery/coast.svg#{r}" for r in roles["coast"]]}
-    snow = K.scene("city", "day", "dark", "snow-heavy", "sun", True)
-    assert snow["sky"] == sky("clouds-deck", "snow") and snow["low"] == sky("snow-low")
-    assert K.scene("desert", "day", "wet", "snow", "", True)["land"][-1] == "scenery/desert.svg#smoke"  # a fire on a snowy day
-    assert K.scene("mountain", "day", "dark", "storm", "", True)["sky"] == sky("clouds-deck", "rain", "bolt")
-    assert K.scene("mountain", "night", "wet", "sleet", "", True)["low"] == sky("sleet-low")
-
-
-# ── Match my place: the scenery from where he is, offline ────────────
-
-@pytest.fixture
-def table_defaults(monkeypatch):
-    """The matching rule at its code defaults, the cache empty before and after."""
-    monkeypatch.setattr(K, "_setting", lambda key, default: default)
-    match = K._match
-    match.cache_clear()
-    yield
-    match.cache_clear()
-
-
-@pytest.mark.parametrize("lat, lon, want", [
-    (32.72, -117.16, "city"),       # a large city on a sea coast: the city wins
-    (40.71, -74.01, "new-york"),    # a city with a scenery of its own
-    (33.45, -112.07, "city"),       # a large city in a desert climate
-    (44.9, -66.99, "coast"),        # a small town on a sea coast, far from large cities
-    (0.0, -140.0, "coast"),         # the middle of an ocean
-    (23.0, 12.0, "desert"),         # a hot desert far from any city
-    (43.0, 103.0, "desert"),        # a cold desert
-    (40.0149, -105.2705, "mountain"),  # the tests' home: a dry steppe, not a desert, beyond a city's reach
-    (90.0, 0.0, "coast"),           # the north pole: sea ice on open sea
-    (-90.0, 0.0, "mountain"),       # the south pole: land, an ice climate
-    (10.0, 180.0, "coast"), (10.0, -180.0, "coast"),  # the date line from either side
-])
-def test_match_my_place_finds_a_city_a_coast_a_desert_or_mountains(table_defaults, lat, lon, want):
-    assert K.scenery_for(lat, lon) == want
-
-
-def test_a_citys_reach_grows_with_the_city_and_follows_the_setting(table_defaults, monkeypatch):
-    """On a made-up map, all land and all desert, with one city of four
-    million people: it reaches farther than the setting's distance."""
-    made_up = {"cities": [(30.0, 30.0, 4000)], "land": bytes([255]) * (1440 * 720 // 8), "dry": bytes([1]) * (720 * 360)}
-    monkeypatch.setattr(K, "_places", lambda: made_up)
-    reach = K.CITY_KM * 4 ** 0.25
-    assert reach > K.CITY_KM
-    assert K.scenery_for(*K._ahead(30.0, 30.0, reach - 4, 90)) == "city"
-    assert K.scenery_for(*K._ahead(30.0, 30.0, reach + 6, 90)) == "desert"
-    K._match.cache_clear()
-    monkeypatch.setattr(K, "_setting", lambda key, default: 5 if key == "home.sky.city_km" else default)
-    assert K.scenery_for(*K._ahead(30.0, 30.0, reach - 4, 90)) == "desert"
-    assert K.scenery_for(30.0, 30.0) == "city"
-
-
-def test_match_takes_the_place_rounded_as_the_weather_does(table_defaults, monkeypatch):
-    seen = []
-    monkeypatch.setattr(K, "_match", lambda lat, lon, city_km, coast_km: seen.append((lat, lon)) or "mountain")
-    K.scenery_for(40.01494, -105.27049)
-    K.scenery_for(40.0, 254.73)  # a longitude past 180 turns round
-    assert seen == [K.rounded(40.01494, -105.27049), (40.0, -105.3)]
-
-
-def test_the_table_is_small_reads_with_the_standard_library_and_without_it_the_land_is_mountains(
-        table_defaults, monkeypatch, tmp_path):
-    assert K.PLACES_FILE.stat().st_size < 150_000
-    t = K._places()
-    assert len(t["cities"]) > 1000 and len(t["land"]) == 1440 * 720 // 8 and len(t["dry"]) == 720 * 360
-    assert all(-90 <= lat <= 90 and -180 <= lon <= 180 and pop >= 250 for lat, lon, pop in t["cities"])
-    monkeypatch.setattr(K, "PLACES_FILE", tmp_path / "none.bin")
-    K._places.cache_clear()
-    try:
-        assert K.scenery_for(33.45, -112.07) == "mountain"  # no table, no guess: the default land
-    finally:
-        K._places.cache_clear()
-
-
-def test_match_my_place_follows_where_he_is_and_his_choice_wins(table_defaults):
-    city = {"name": "Sun Flats", "lat": 33.45, "lon": -112.07, "tz": "America/Phoenix"}
-    assert tile(NOON, state("sky", place=city))["scenery"] == "city"
-    assert tile(NOON, state("sky"))["scenery"] == "mountain"  # the tests' home
-    trip = {"lat": 23.0, "lon": 12.0, "tz": "Africa/Tripoli", "at": NOON - 3600}
-    md = {"kind": "travel", "until": "", "why": "time zone"}
-    away = tile(NOON, state("sky", trip=trip), md, device_zone="Africa/Tripoli")
-    assert away["scenery"] == "desert" and away["land"][0] == "scenery/desert.svg#far"  # a trip's place has its own
-    chosen = state("sky", place=city)
-    chosen.update(scenery="coast")
-    assert tile(NOON, chosen)["scenery"] == "coast"  # his choice is never changed by code
-
-
-def test_the_matching_distances_are_typed_settings_and_no_policy():
-    for key in ("home.sky.city_km", "home.sky.coast_km"):
-        assert key in P.SETTINGS and not P.is_policy_key(key)
-        assert P.check_value(key, "30") == 30
-        with pytest.raises(ValueError):
-            P.check_value(key, 0)
-
-
-def test_the_scene_names_the_scenery_and_the_still_setting():
-    st = state("sky")
-    st.update(scenery="coast", still=True)
-    got = tile(winter(12), st)
-    assert (got["scenery"], got["still"], got["band"], got["cover"], got["body"]) == ("coast", True, "day", "sky", "sky.svg#sun")
-    assert got["land"] == [f"scenery/coast.svg#{r}" for r in K.sceneries()["coast"]["roles"]]
-    st.update(scenery="volcano")  # a value from an older or a hand-made file: the default
-    assert tile(winter(12), st)["scenery"] == "mountain"
-    rain_night = tile(winter(21), state(w=weather(winter(21), 63, 6.0, rows=[(63, 6)] * 8)))
-    assert (rain_night["band"], rain_night["cover"], rain_night["fall"], rain_night["body"]) == ("night", "wet", "rain", "")
-    assert (rain_night["x"], rain_night["h"]) == (0.0, 0.0)
-    snow_dawn = tile(winter(7, 30), state(w=weather(winter(7, 30), 73, -4.0, rows=[(73, -4)] * 6)))
-    assert snow_dawn["band"] == "dawn" and snow_dawn["low"] == ["sky.svg#snow-low"] and snow_dawn["still"] is False
-
-
-def test_south_of_the_equator_the_moon_is_lit_on_the_other_side():
-    south = {"name": "Far South", "lat": -33.9, "lon": 151.2, "tz": "Australia/Sydney"}
-    north = tile(EVENING, state("sky"))
-    assert north["body"] == "sky.svg#moon-1"  # growing: lit on the right, as the northern sky shows it
-    at_night_south = utc("2024-01-15T11:00")  # 10 pm in the south, the same moon
-    got = K.tile(src_at(at_night_south, state("sky", place=south)), {"kind": "normal"})
-    assert got["body"] == "sky.svg#moon-7" and got["band"] == "night"  # the same moon, lit on the left
-
-
 # ── what leaves the machine ──────────────────────────────────────────
 
 def test_the_coordinates_leave_rounded_to_a_tenth_and_nothing_else_about_him():
@@ -393,14 +200,15 @@ def test_the_coordinates_leave_rounded_to_a_tenth_and_nothing_else_about_him():
     assert parts.scheme == "https" and parts.hostname == "api.open-meteo.com"
     q = dict(urllib.parse.parse_qsl(parts.query))
     assert q == {"latitude": "40.0", "longitude": "-105.3", "current": "temperature_2m,weather_code,wind_speed_10m",
-                 "hourly": "temperature_2m,weather_code", "forecast_days": "2", "timeformat": "unixtime"}
+                 "hourly": "temperature_2m,weather_code", "forecast_days": "2", "timeformat": "unixtime",
+                 "timezone": "auto"}  # "auto": the service names the place's zone; his own zone is not sent
     assert K.rounded(-33.8688, 151.2093) == (-33.9, 151.2)
     assert K.place_key(40.0149, -105.2705) == "40.0,-105.3" == K.place_key(40.04, -105.26)
 
 
 def test_a_request_sends_the_rounded_place_and_reads_a_checked_answer(monkeypatch, private):
     seen = {}
-    body = json.dumps({"current": {"time": NOON, "temperature_2m": 11.5, "weather_code": 2, "wind_speed_10m": 9.0},
+    body = json.dumps({"timezone": "Europe/Zurich", "current": {"time": NOON, "temperature_2m": 11.5, "weather_code": 2, "wind_speed_10m": 9.0},
                        "hourly": {"time": [NOON + 3600, NOON + 7200, NOON + 10800],
                                   "weather_code": [3, 777, 61], "temperature_2m": [11.0, 10.0, None]}}).encode()
 
@@ -424,7 +232,9 @@ def test_a_request_sends_the_rounded_place_and_reads_a_checked_answer(monkeypatc
     assert "latitude=40.0&longitude=-105.3" in seen["url"] and seen["timeout"] == K.TIMEOUT_S
     assert seen["headers"]["User-agent"] == "Tacitus"
     assert got == {"now": {"t": 11.5, "code": 2, "wind": 9.0, "time": NOON},
-                   "hours": [[NOON + 3600, 3, 11.0]]}  # an unknown code and a missing reading are dropped
+                   "hours": [[NOON + 3600, 3, 11.0]],  # an unknown code and a missing reading are dropped
+                   "tz": "Europe/Zurich"}  # the place's zone, as the service names it
+    assert K.OpenMeteo.parse({**json.loads(body), "timezone": "Not/AZone"})["tz"] == ""
     log = private / "logs" / "outbound-owner.jsonl"
     rec = json.loads(log.read_text().splitlines()[-1])
     assert rec["event"] == "fetch" and rec["source"] == "sky" and rec["host"] == "api.open-meteo.com"
@@ -447,7 +257,8 @@ def test_one_request_per_place_each_half_hour_and_the_answer_is_kept(private):
     assert K.refresh(40.0149, -105.2705, now=t, provider=fake, wall=lambda: t, background=False,
                      on_new=lambda: news.append(1))
     kept = json.loads((private / K.CACHE_FILE).read_text())
-    assert kept["key"] == "40.0,-105.3" and kept["at"] == t and kept["now"]["code"] == 0
+    assert list(kept["places"]) == ["40.0,-105.3"] and kept["tried"] == t
+    assert kept["places"]["40.0,-105.3"]["at"] == t and kept["places"]["40.0,-105.3"]["now"]["code"] == 0
     assert stat.S_IMODE((private / K.CACHE_FILE).stat().st_mode) == 0o600
     assert fake.asked == [(40.0, -105.3)] and news == [1]
     assert not K.refresh(40.0149, -105.2705, now=t + 120, provider=fake, background=False)
@@ -476,24 +287,25 @@ def test_a_new_place_waits_a_minute_after_any_request_and_one_runs_at_a_time(pri
     assert len(fake.asked) == 2
 
 
-def test_the_weather_shows_while_fresh_with_its_time_once_old_and_then_only_the_sky():
+def test_the_line_shows_while_the_reading_is_under_three_hours_old_and_then_nothing_does():
+    """No temperature now beside it, no time of the reading, and no sun
+    line in its place once the reading is old: the line, or nothing."""
     rows = [(0, 13), (1, 14)]
     fresh = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=600)))
-    assert fresh["temp"] == "54°" and fresh["at"] == "" and fresh["read_at"] == NOON - 600
-    old = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=K.SHOW_AGE_S + 60)))
-    assert old["temp"] == "54°" and old["at"] == "12:09 pm" and "at 12:09 pm" in old["say"]
+    assert fresh == {"line": "Dry today, high 57°", "ask": ""}
+    aging = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=K.STALE_S - 60)))
+    assert aging == fresh  # an hour old, two hours old: the same words, with no "at 12:09 pm"
     gone = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=K.STALE_S + 60)))
-    assert gone["temp"] == "" and gone["read_at"] is None and gone["cover"] == "sky" and gone["body"] == "sky.svg#sun"
-    assert gone["line"].startswith("Sunset at ")
+    assert gone == {"line": "", "ask": ""}
+    assert tile(NOON, state()) == {"line": "", "ask": ""}  # no reading yet
 
 
 def test_weather_kept_for_another_place_is_not_shown_there():
     elsewhere = {"name": "Elsewhere", "lat": 38.7, "lon": -9.1, "tz": "Europe/Lisbon"}
-    got = tile(NOON, state(w=weather(NOON, 63, 7.0, place=elsewhere)))
-    assert got["temp"] == "" and got["fall"] == "" and "sky.svg#rain" not in got["sky"]
+    assert line(NOON, state(w=weather(NOON, 63, 7.0, place=elsewhere))) == ""
 
 
-# ── no request from a resident process ───────────────────────────────
+# ── no request from a resident process, and none without a place ─────
 
 def test_a_resident_process_never_asks_and_reads_nothing(monkeypatch, private):
     monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
@@ -502,17 +314,31 @@ def test_a_resident_process_never_asks_and_reads_nothing(monkeypatch, private):
     assert fake.asked == [] and not (private / K.CACHE_FILE).exists()
     assert K.read(src_at(NOON, {}, device_zone="America/Denver")) == {}
     with pytest.raises(ValueError):
-        K.save({"sky": "weather"})
+        K.save({"weather": True})
 
 
-def test_read_asks_only_in_weather_mode_for_a_place_he_set_while_someone_looks(monkeypatch, private):
+def test_weather_is_on_by_default_a_saved_off_stays_off_and_the_old_sun_and_moon_mode_is_weather(private):
+    assert K.MODES == ("off", "weather")
+    assert K.settings({})["sky"] == "weather" == K.load()["sky"]  # an install that never chose
+    assert K.settings({"sky": "sky"})["sky"] == "weather"  # a value an older file may hold
+    assert K.settings({"sky": "weather"})["sky"] == "weather"
+    assert K.settings({"sky": "off"})["sky"] == "off"
+    assert "scenery" not in K.settings({"scenery": "coast", "still": True}) and "still" not in K.settings({"still": True})
+    K._write_json(K.STATE_FILE, {"sky": "off"})
+    assert K.load()["sky"] == "off"
+    K._write_json(K.STATE_FILE, {"sky": "sky", "scenery": "paris"})  # a file an older version wrote
+    assert K.load()["sky"] == "weather"
+
+
+def test_read_asks_only_for_a_place_he_gave_while_someone_looks_and_never_when_off(monkeypatch, private):
     asked = []
     monkeypatch.setattr(K, "refresh", lambda lat, lon, **kw: asked.append((lat, lon, kw["now"])) or True)
     looking = src_at(NOON, {}, device_zone="America/Denver")
-    assert K.read(looking)["sky"] == "sky" and asked == []  # the default asks nothing
-    K.save({"sky": "weather"})
     st = K.read(looking)
-    assert st["sky"] == "weather" and asked == []  # no place set: the zone's point gets no weather
+    assert st["sky"] == "weather" and asked == []  # on by default, and no place given: nothing is asked
+    away = src_at(NOON, {}, device_zone="Europe/Lisbon")
+    K.read(away)
+    assert asked == []  # a time zone alone is no place: its city gets no request
     K.save({"place": {"name": "Pine Hollow", "lat": "40.0149", "lon": "-105.2705"}})
     K.read(looking)
     assert asked == [(40.015, -105.27, NOON)]
@@ -523,14 +349,17 @@ def test_read_asks_only_in_weather_mode_for_a_place_he_set_while_someone_looks(m
     nobody.checkin = {"last": NOON - 600}
     K.read(nobody)
     assert len(asked) == 2
-    K.save({"sky": "off"})
+    K.save({"weather": False})
     assert K.read(looking)["sky"] == "off" and len(asked) == 2
+    K.save({"weather": True})
+    K.read(looking)
+    assert len(asked) == 3
 
 
-def test_the_tick_reads_the_sky_and_the_new_weather_tells_the_apps(monkeypatch, private):
-    """Home's live sources read the sky in the bot; an answer that lands
-    clears Home's cache and sends the `home` event."""
-    K.save({"sky": "weather", "place": {"name": "Pine Hollow", "lat": 40.0149, "lon": -105.2705}})
+def test_the_tick_reads_the_weather_and_the_new_line_tells_the_apps(monkeypatch, private):
+    """Home's live sources read the weather in the bot; an answer that
+    lands clears Home's cache and sends the `home` event."""
+    K.save({"place": {"name": "Pine Hollow", "lat": 40.0149, "lon": -105.2705}})
     fake = Fake(answer={"now": {"t": 5.0, "code": 63, "wind": 3.0, "time": NOON}, "hours": []})
     monkeypatch.setitem(K.PROVIDERS, K.PROVIDER, fake)
     real = K.refresh
@@ -542,49 +371,46 @@ def test_the_tick_reads_the_sky_and_the_new_weather_tells_the_apps(monkeypatch, 
     assert fake.asked == [(40.0, -105.3)] and changed == [1]
     assert st["weather"] == {}  # this read had none yet; the next read has it
     src.sky = K.read(src)
-    drawn = H.build(src)["sky"]
-    assert (drawn["cover"], drawn["fall"], drawn["sky"], drawn["low"]) == ("wet", "rain", ["sky.svg#clouds-deck", "sky.svg#rain"], ["sky.svg#rain-low"])
+    assert H.build(src)["forecast"] == {"line": "Rain all day", "ask": ""}
 
 
 # ── where he is ──────────────────────────────────────────────────────
 
-def test_at_home_the_tile_is_for_his_place_and_without_one_for_his_zones_city():
-    assert tile(NOON, state("sky"))["label"] == "Pine Hollow"
-    none = tile(NOON, state("sky", place=None))
-    assert none["label"] == "near Denver" and none["ask"] == ""
-    vacation = tile(NOON, state("sky"), {"kind": "vacation", "until": "", "why": "calendar"})
+def test_at_home_the_forecast_is_for_his_place_and_without_one_his_zones_city_gets_none():
+    got = place(NOON, state())
+    assert (got["label"], got["exact"], got["home"]) == ("Pine Hollow", True, True)
+    none = place(NOON, state(place=None))
+    assert (none["label"], none["exact"], none["ask"], none["home"]) == ("near Denver", False, False, True)
+    assert tile(NOON, state(place=None, w=weather(NOON, 63, 7.0))) == {"line": "", "ask": ""}  # no place he gave
+    vacation = place(NOON, state(), {"kind": "vacation", "until": "", "why": "calendar"})
     assert vacation["label"] == "Pine Hollow"  # off at home: still home
 
 
-def test_in_another_time_zone_the_sky_is_near_its_city_with_no_weather_and_a_where_am_i():
+def test_in_another_time_zone_with_no_place_there_is_no_forecast_and_a_where_am_i():
     md = {"kind": "travel", "until": "", "why": "time zone"}
-    got = tile(NOON, state(w=weather(NOON, 63, 7.0)), md, device_zone="Europe/Lisbon")
-    assert got["label"] == "near Lisbon" and got["ask"] == "Where am I?" and got["temp"] == ""
-    assert got["band"] == "dusk" and got["body"] == "sky.svg#moon-2"  # evening there: the sun has set, a half moon is up
-    assert "Where am I?" in got["say"]
-    by_mode = tile(NOON, state("sky"), {"kind": "travel", "until": "", "why": "travel mode"},
-                   travel={"enabled": True, "timezone": "Asia/Tokyo", "until": "2026-03-30"})
-    assert by_mode["label"] == "near Tokyo" and by_mode["ask"]
-    same_zone_trip = tile(NOON, state("sky"), {"kind": "travel", "until": "", "why": "calendar"})
-    assert same_zone_trip["label"] == "near Denver" and same_zone_trip["ask"]  # away, but nothing says where
+    asks = {"line": "No forecast for this trip yet.", "ask": "Where am I?"}
+    assert tile(NOON, state(w=weather(NOON, 63, 7.0)), md, device_zone="Europe/Lisbon") == asks  # home's rain is not said there
+    got = place(NOON, state(), md, device_zone="Europe/Lisbon")
+    assert (got["label"], got["exact"], got["ask"], got.get("home")) == ("near Lisbon", False, True, None)
+    by_mode = {"kind": "travel", "until": "", "why": "travel mode"}
+    assert tile(NOON, state(), by_mode, travel={"enabled": True, "timezone": "Asia/Tokyo", "until": "2026-03-30"}) == asks
+    assert tile(NOON, state(), {"kind": "travel", "until": "", "why": "calendar"}) == asks  # away, but nothing says where
+    plain(asks["line"])
 
 
 def test_the_place_where_am_i_set_holds_for_this_trip_alone():
     trip = {"lat": 38.72, "lon": -9.14, "tz": "Europe/Lisbon", "at": NOON - 3600}
     md = {"kind": "travel", "until": "", "why": "time zone"}
     got = tile(NOON, state(w=weather(NOON, 0, 15.0, place=trip), trip=trip), md, device_zone="Europe/Lisbon")
-    assert got["label"] == "near Lisbon" and got["ask"] == "" and got["temp"] == "59°"  # a place he set: weather
-    home_again = tile(NOON, state("sky", trip=trip))
-    assert home_again["label"] == "Pine Hollow"  # back home: the trip's place is not used
-    other = tile(NOON, state("sky", trip=trip), md, device_zone="Asia/Tokyo")
-    assert other["label"] == "near Tokyo"  # another trip, another zone
+    assert got == {"line": "Near Lisbon: clear tonight, 59°", "ask": ""}  # a place he set: its forecast, on its clock
+    assert place(NOON, state(trip=trip))["label"] == "Pine Hollow"  # back home: the trip's place is not used
+    other = tile(NOON, state(trip=trip), md, device_zone="Asia/Tokyo")
+    assert other["ask"] == "Where am I?"  # another trip, another zone
     later = NOON + (K.TRIP_DAYS + 1) * 86400
-    stale = tile(later, state("sky", trip=trip), md, device_zone="Europe/Lisbon")
-    assert stale["ask"]  # too old: asked again
+    assert tile(later, state(trip=trip), md, device_zone="Europe/Lisbon")["ask"]  # too old: asked again
     far = {"lat": 41.15, "lon": -8.61, "tz": "Europe/Lisbon", "at": NOON - 60}
-    near = tile(NOON, state("sky", trip=far), md, device_zone="Europe/Lisbon")
-    assert near["label"] == "Here"  # more than NEAR_KM from Lisbon: no city's name is guessed
-    assert near["say"].endswith(", where you are.")
+    near = tile(NOON, state(w=weather(NOON, 0, 15.0, place=far), trip=far), md, device_zone="Europe/Lisbon")
+    assert near["line"] == "Here: clear tonight, 59°"  # more than NEAR_KM from Lisbon: no city's name is guessed
 
 
 def test_todays_trip_block_on_the_calendar_gives_its_place():
@@ -593,22 +419,30 @@ def test_todays_trip_block_on_the_calendar_gives_its_place():
     block["location"] = {"displayName": "Harbor Hall, Seaport",
                          "address": {"city": "Seaport"}, "coordinates": {"latitude": 47.61, "longitude": -122.33}}
     md = {"kind": "travel", "until": "", "why": "calendar"}
-    got = tile(NOON, state("sky"), md, briefing={"todays_events": [block]})
-    assert got["label"] == "Seaport" and got["ask"] == ""
+    got = place(NOON, state(), md, briefing={"todays_events": [block]})
+    assert (got["label"], got["exact"], got["ask"]) == ("Seaport", True, False)
+    seaport = {"lat": 47.61, "lon": -122.33}
+    there = tile(NOON, state(w=weather(NOON, 2, 12.0, rows=[(2, 12), (61, 11)], place=seaport)), md,
+                 briefing={"todays_events": [block]})
+    assert there == {"line": "Seaport: rain from 3 pm", "ask": ""}
     block["location"] = {"displayName": "Somewhere", "address": {"city": "Chicago"}}
-    by_city = tile(NOON, state("sky"), md, briefing={"todays_events": [block]})
-    assert by_city["label"] == "Chicago"  # a city tzdata names: its point
+    by_city = place(NOON, state(), md, briefing={"todays_events": [block]})
+    assert by_city["label"] == "Chicago" and by_city["exact"]  # a city tzdata names: its point
+    for typed, town in (("Chicago", "Chicago"), ("Tokyo, Japan", "Tokyo")):  # a location typed by hand, as every Google block has it
+        block["location"] = {"displayName": typed}
+        by_name = place(NOON, state(), md, briefing={"todays_events": [block]})
+        assert (by_name["label"], by_name["exact"], by_name["ask"]) == (town, True, False), typed
     block["location"] = {"displayName": "Room 4"}
-    unnamed = tile(NOON, state("sky"), md, briefing={"todays_events": [block]})
+    unnamed = place(NOON, state(), md, briefing={"todays_events": [block]})
     assert unnamed["label"] == "near Denver" and unnamed["ask"]  # nothing is looked up anywhere
     block["subject"] = "Dentist"
     block["location"] = {"coordinates": {"latitude": 47.61, "longitude": -122.33}}
-    assert tile(NOON, state("sky"), md, briefing={"todays_events": [block]})["label"] == "near Denver"
+    assert place(NOON, state(), md, briefing={"todays_events": [block]})["label"] == "near Denver"
 
 
 def test_the_zone_he_is_in_is_the_devices_then_travel_modes_then_home():
     """The clock Home's words read: the device's zone, else travel mode's
-    while it is on, else home; the tile's times are on it."""
+    while it is on, else home; the line's times are on it."""
     home = "America/Denver"
     on = {"enabled": True, "timezone": "Asia/Tokyo", "until": "2026-03-30"}
     assert K.here_zone(src_at(NOON, {}, device_zone="Europe/Lisbon", travel=on), home) == "Europe/Lisbon"
@@ -617,25 +451,252 @@ def test_the_zone_he_is_in_is_the_devices_then_travel_modes_then_home():
     assert K.here_zone(src_at(NOON, {}, travel={**on, "enabled": False}), home) == home
     assert K.here_zone(src_at(NOON, {}, device_zone="Not/AZone"), home) == home
     assert K.away_zone(src_at(NOON, {}, device_zone=home), home) == ""
-    # on a trip block in another zone with the phone on its time, the sunset is said on the phone's clock
+    # on a trip block in another zone with the phone on its time, the rain's hour is said on the phone's clock
     first = datetime.fromtimestamp(NOON, DENVER).date()
     block = F.all_day("Workshop trip", first, 2)
     block["location"] = {"address": {"city": "Chicago"}}
     md = {"kind": "travel", "until": "", "why": "calendar"}
-    got = tile(NOON, state("sky"), md, device_zone="America/Chicago", briefing={"todays_events": [block]})
-    sunset = K.sun_times(first, *K.zones()["America/Chicago"][:2])[1]
-    assert got["label"] == "Chicago" and got["line"] == f"Sunset at {K.clock(sunset, ZoneInfo('America/Chicago'))}"
+    lat, lon = K.zones()["America/Chicago"][:2]
+    w = weather(NOON, 2, 12.0, rows=[(2, 12), (61, 11)], place={"lat": lat, "lon": lon})
+    got = tile(NOON, state(w=w), md, device_zone="America/Chicago", briefing={"todays_events": [block]})
+    assert got["line"] == "Chicago: rain from 4 pm"  # 3 pm at home
 
 
-def test_no_place_and_no_known_zone_is_no_tile():
+def test_with_no_place_and_no_known_zone_there_is_nothing_to_show():
     src = H.Sources(now=NOON, zone=ZoneInfo("UTC"))
-    src.sky = state("sky", place=None)
-    assert K.tile(src, {"kind": "normal"}) is None
+    src.sky = state(place=None)
+    assert K.where(src, {"kind": "normal"}, src.sky) is None
+    assert K.tile(src, {"kind": "normal"}) == {"line": "", "ask": ""}
 
 
-# ── the line and the sentence ────────────────────────────────────────
+# ── where he goes today ──────────────────────────────────────────────
 
-@pytest.mark.parametrize("now, code, t, rows, wind, line", [
+FLY = datetime(2026, 3, 24, 8, 0, tzinfo=DENVER).timestamp()    # the morning of a flight, the phone still at home
+ZURICH = dict(zip(("lat", "lon"), K.zones()["Europe/Zurich"][:2]))
+SNOW = [(3, 2)] * 6 + [(73, 0)] * 9    # dry until 3 pm at home, which is 10 pm in Zurich, then snow
+FAIR = [(0, 13)] * 15
+PHONE = "phone0123456789a"
+TRIP = {"kind": "travel", "until": "", "why": "calendar"}
+
+
+def flight(title: str, hour: int, spot: str = "", day: int = 0) -> dict:
+    """A timed event as a calendar holds a flight: its title, where it leaves from, two hours long."""
+    start = datetime(2026, 3, 24 + day, hour, 0, tzinfo=DENVER).timestamp()
+    return {**F.event(title, start, start + 2 * 3600), "location": {"displayName": spot}}
+
+
+def phone_at(st: dict, now: float, pos=(40.0, -105.3), tz="America/Denver") -> dict:
+    """`st` with the phone's newest report: at home unless `pos` says elsewhere."""
+    st["devices"] = {PHONE: {"tz": tz, "seen": now - 600, "pos": list(pos), "pos_at": now - 600, "pos_tz": tz}}
+    return st
+
+
+def two_places(now: float = FLY) -> dict:
+    """The weather kept for home (fair) and for Zurich (snow from 10 pm there), apart."""
+    return weather(now, 0, 4.0, rows=SNOW, place=ZURICH, tz="Europe/Zurich", beside=weather(now, 0, 12.0, rows=FAIR))
+
+
+def test_on_the_day_of_a_flight_the_line_is_the_destinations_while_the_phone_is_at_home():
+    st = phone_at(state(w=two_places()), FLY)
+    assert tile(FLY, st) == {"line": "Dry today, high 55°", "ask": ""}  # no flight: home's, with no name
+    day = {"todays_events": [flight("Flight to Zurich (LX 39)", 17, "Denver DEN")]}  # as a calendar writes a booking
+    assert tile(FLY, st, briefing=day) == {"line": "Zurich: snow from 10 pm", "ask": ""}  # one line, on Zurich's clock
+    src = F.sources()
+    src.now, src.sky, src.briefing = FLY, st, {**src.briefing, **day}
+    assert H.build(src)["forecast"] == {"line": "Zurich: snow from 10 pm", "ask": ""}  # as Home's payload carries it
+    got = place(FLY, st, briefing=day)
+    assert (got["label"], got["exact"], got["ask"], got.get("home")) == ("Zurich", True, False, None)
+    assert line(FLY, state(w=two_places()), briefing=day) == "Zurich: snow from 10 pm"  # no phone's place at all: the same
+    plain("Zurich: snow from 10 pm")
+    unnamed = weather(FLY, 0, 4.0, rows=SNOW, place=ZURICH)  # an answer that names no zone: the clock he reads
+    assert line(FLY, state(w=unnamed), briefing=day) == "Zurich: snow from 3 pm"
+    # after landing the phone's own place takes over, as on any trip
+    landed = phone_at(state(w=two_places()), FLY + 12 * 3600, pos=(47.4, 8.6), tz="Europe/Zurich")
+    there = place(FLY + 12 * 3600, landed, briefing=day, device_zone="Europe/Zurich")
+    assert (there["label"], there["lat"], there["lon"]) == ("near Zurich", 47.4, 8.6)
+    # a flight tomorrow leaves today's line at home; a briefing a day old still knows the flight's own day
+    later = {"tomorrows_events": [flight("Flight to Zurich (LX 39)", 9, "Denver DEN", day=1)]}
+    assert line(FLY, st, briefing=later) == "Dry today, high 55°"
+    next_day = FLY + 86400
+    st = phone_at(state(w=two_places(next_day)), next_day)
+    assert line(next_day, st, briefing=later) == "Zurich: snow from 10 pm"
+    for skipped in ({"isCancelled": True}, {"responseStatus": {"response": "declined"}}):
+        off = {"todays_events": [{**flight("Flight to Zurich (LX 39)", 17), **skipped}]}
+        assert place(FLY, st, briefing=off)["home"]
+
+
+@pytest.mark.parametrize("title, spot, name, at", [
+    ("Flight to Zurich (LX 39)", "Denver DEN", "Zurich", "Europe/Zurich"),   # a calendar's own event from a booking
+    ("Flight to Zurich", "", "Zurich", "Europe/Zurich"),                     # typed by hand
+    ("Flight to Zurich - LX 39", "", "Zurich", "Europe/Zurich"),
+    ("Flight to Z\u00fcrich (LX 39)", "", "Z\u00fcrich", "Europe/Zurich"),         # names compare without accents
+    ("Flight to San Francisco (UA 234)", "", "San Francisco", "SFO"),        # a town a large airport serves
+    ("Flight to Washington, DC (UA 5)", "", "Washington", "DCA"),
+    ("Flight to Frankfurt (LH 447)", "", "Frankfurt", "FRA"),                # a city its airport's town does not name
+    ("Flight to Milan (LH 1)", "", "Milan", "LIN"),
+    ("Flight to Lyon (LH 1)", "", "Lyon", "LYS"),
+    ("Flight to Venice (LH 1)", "", "Venice", "VCE"),
+    ("Flight to Delhi (LH 1)", "", "Delhi", "DEL"),
+    ("Flight to ZRH", "", "ZRH", "ZRH"),                                     # a code in place of the city
+    ("UA 234 to Boston", "Denver International Airport", "Boston", "BOS"),   # the location is an airport
+    ("LX 39 to Zurich", "Terminal 1 (DEN)", "Zurich", "Europe/Zurich"),      # the location holds an airport's code
+    ("DEN \u2192 ZRH", "", "ZRH", "ZRH"),                                    # two codes and an arrow
+    ("DEN -> ZRH", "", "ZRH", "ZRH"),
+    ("UA 123 DEN-ZRH", "", "ZRH", "ZRH"),                                    # a dash beside the flight's number
+    ("Flight DEN-ZRH", "", "ZRH", "ZRH"),                                    # or beside "Flight"
+    ("DEN to ZRH", "Denver International Airport (DEN)", "ZRH", "ZRH"),      # "to" between them, at an airport
+])
+def test_each_form_of_a_flight_on_the_calendar_names_its_destination(title, spot, name, at):
+    want = K.zones()[at][:2] if "/" in at else K.airports()[0][at]
+    assert K.flight_to(flight(title, 17, spot)) == (*want, name)
+    st = state()
+    got = place(FLY, st, briefing={"todays_events": [flight(title, 17, spot)]})
+    assert (got["label"], got["lat"], got["lon"], got["exact"]) == (name, *want, True)
+
+
+@pytest.mark.parametrize("title, spot", [
+    ("Book a flight to Zurich", ""),                            # a thing to do, not a flight
+    ("Drive Sam to the airport", "Denver International Airport"),
+    ("Seminar: the path to Zurich", "Room 4"),
+    ("Flight to Smallville (ZZ 1)", ""),                        # a town no table here knows
+    ("Flight to Portland (AS 12)", ""),                         # two cities far apart share the name: not guessed
+    ("Flight to San Jose (UA 1)", ""),
+    ("Flight to Barcelona (UA 1)", ""),
+    ("FAQ - DEN", ""),                                          # one code is no flight
+    ("MAR-JUL budget", ""),                                     # two months that are also two airports' codes
+    ("MST to MDT", ""),
+    ("Lunch", "Denver DEN"),                                    # at an airport, going nowhere
+    ("Walk to Boston Common", "BUS station"),                   # a code's letters inside a location are no airport
+    ("Welcome to Boston", "Room 4 (LAB)"),                      # three capitals that are no airport's code
+])
+def test_what_is_no_flight_or_cannot_be_placed_leaves_the_line_at_home(title, spot):
+    assert K.flight_to(flight(title, 17, spot)) == (() if title.startswith("Flight") else None)  # a flight or none
+    st = phone_at(state(w=two_places()), FLY)
+    day = {"todays_events": [flight(title, 17, spot)]}
+    assert place(FLY, st, briefing=day)["home"]
+    assert tile(FLY, st, briefing=day) == {"line": "Dry today, high 55°", "ask": ""}
+
+
+def test_a_day_trip_holds_its_place_until_the_flight_home_leaves_and_a_flight_home_is_no_destination():
+    chicago = dict(zip(("lat", "lon"), K.zones()["America/Chicago"][:2]))
+    w = weather(FLY, 61, 6.0, rows=[(61, 6)] * 15, place=chicago, beside=weather(FLY, 0, 12.0, rows=FAIR))
+    day = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("Flight to Denver (UA 2)", 18)]}
+    st = phone_at(state(w=w), FLY)
+    assert line(FLY, st, briefing=day) == "Chicago: rain all day"  # the flight home has not left: the day's place
+    evening = datetime(2026, 3, 24, 18, 30, tzinfo=DENVER).timestamp()
+    assert place(evening, phone_at(state(), evening), briefing=day)["home"]  # it has left: no destination
+    back = {"todays_events": [flight("Flight to Denver (UA 2)", 18)]}  # Denver is nearer home than the trip distance
+    assert place(FLY, phone_at(state(), FLY), briefing=back)["home"]
+    away = place(FLY, state(), {"kind": "travel", "until": "", "why": "time zone"}, briefing=back,
+                 device_zone="Europe/Lisbon")
+    assert away["label"] == "near Lisbon" and away["ask"]  # still away that morning: as on any day of the trip
+    connection = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("ORD \u2192 ZRH", 15)]}
+    assert place(FLY, st, briefing=connection)["label"] == "ZRH"  # the day's last flight
+    connection["todays_events"].reverse()
+    assert place(FLY, st, briefing=connection)["label"] == "ZRH"  # by its time, whatever the list's order
+    for first, last in (("Flight to Chicago (UA 1)", "Flight to Smallville (ZZ 431)"),
+                        ("Flight to Salt Lake City (DL 1)", "DL 2 to Smallville"),
+                        ("Flight to San Francisco (UA 1)", "Flight to Portland (AS 2)")):
+        hub = {"todays_events": [flight(first, 9), flight(last, 15, "Terminal 2 (ORD)")]}
+        assert K.flight_to(flight(first, 9)) and K.flight_to(flight(last, 15, "Terminal 2 (ORD)")) == ()
+        assert place(FLY, st, briefing=hub)["home"]  # the last flight cannot be placed: where he changes planes is no destination
+        assert line(FLY, st, briefing=hub) == "Dry today, high 55°"
+    ride = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("Car to the hotel", 15, "Midway Airport")]}
+    assert place(FLY, st, briefing=ride)["label"] == "Chicago"  # an event at an airport that is no flight changes nothing
+
+
+def test_a_trip_block_turns_the_line_to_its_place_on_the_day_it_starts_and_not_the_day_before():
+    first = datetime.fromtimestamp(FLY, DENVER).date()
+    block = {**F.all_day("Conference trip", first, 3), "location": {"displayName": "Boston"}}
+    boston = dict(zip(("lat", "lon"), K.airports()[0]["BOS"]))
+    w = weather(FLY, 61, 6.0, rows=[(61, 6)] * 15, place=boston, beside=weather(FLY, 0, 12.0, rows=FAIR))
+    st = phone_at(state(w=w), FLY)
+    day = {"todays_events": [block]}
+    assert line(FLY, st, TRIP, briefing=day) == "Boston: rain all day"  # the phone at home does not keep the line home
+    second = FLY + 86400
+    assert place(second, phone_at(state(), second), TRIP, briefing=day)["home"]  # a later day, the phone at home: home
+    assert place(second, state(), TRIP, briefing=day)["label"] == "Boston"  # with no place from the phone: the trip's
+    hop = {"todays_events": [block, flight("Flight to Chicago (UA 1)", 9, day=1)]}
+    assert place(second, state(), TRIP, briefing=hop)["label"] == "Chicago"  # a flight that day comes before the block
+    ahead = {**F.all_day("Conference trip", first + timedelta(days=1), 3), "location": {"displayName": "Boston"}}
+    tomorrow = {"tomorrows_events": [ahead]}
+    assert tile(FLY, st, briefing=tomorrow) == {"line": "Dry today, high 55°", "ask": ""}  # the day before: home's
+    st = phone_at(state(w=weather(second, 61, 6.0, rows=[(61, 6)] * 15, place=boston)), second)
+    assert line(second, st, TRIP, briefing=tomorrow) == "Boston: rain all day"  # on the day, from a briefing a day old
+    for title, spot in (("Workshop", "Hall 2, Boston, MA"), ("Team trip to Boston", ""), ("Away in Boston", ""),
+                        ("Boston trip", ""), ("Travel: Boston", ""), ("Workshop at Boston", "Room 4")):
+        named = {**F.all_day(title, first, 3), "location": {"displayName": spot}}
+        assert line(FLY, phone_at(state(w=w), FLY), TRIP, briefing={"todays_events": [named]}) == "Boston: rain all day", title
+    for title in ("Conference trip", "Away", "Easter trip", "Trip to Smallville"):  # no town, or a zone's city that is no town
+        bare = {"todays_events": [F.all_day(title, first, 3)]}
+        assert place(FLY, phone_at(state(), FLY), TRIP, briefing=bare)["home"], title
+    near = {**block, "location": {"displayName": "Denver"}}
+    assert place(FLY, phone_at(state(), FLY), TRIP, briefing={"todays_events": [near]})["home"]  # a block at home: no destination
+
+
+def test_the_weather_of_home_and_of_the_destination_are_kept_apart(private):
+    fake = Fake(answer={"now": {"t": 3.0, "code": 0, "wind": 4.0, "time": FLY}, "hours": []})
+    kw = {"provider": fake, "background": False}
+    assert K.refresh(HOME["lat"], HOME["lon"], now=FLY, wall=lambda: FLY, **kw)
+    there = FLY + K.MIN_GAP_S
+    assert K.refresh(ZURICH["lat"], ZURICH["lon"], now=there, wall=lambda: there, **kw)
+    cache = json.loads((private / K.CACHE_FILE).read_text())
+    home_key, zurich_key = K.place_key(HOME["lat"], HOME["lon"]), K.place_key(ZURICH["lat"], ZURICH["lon"])
+    assert set(cache["places"]) == {home_key, zurich_key}  # the second answer did not take the first one's place
+    assert cache["places"][home_key]["at"] == FLY and cache["places"][zurich_key]["at"] == there
+    assert not K.refresh(HOME["lat"], HOME["lon"], now=there + K.MIN_GAP_S, **kw)  # home's is young: not asked again
+    assert not K.refresh(ZURICH["lat"], ZURICH["lon"], now=there + K.REFRESH_S - 1, **kw)
+    assert len(fake.asked) == 2
+    st = phone_at({**state(), "weather": cache}, there)
+    day = {"todays_events": [flight("Flight to Zurich (LX 39)", 17)]}
+    assert line(there, st) == "Dry today, high 37°"  # each place reads its own answer
+    assert line(there, st, briefing=day) == "Zurich: dry today, high 37°"
+    for n in range(K.CACHE_PLACES):  # more places than are kept: the ones tried longest ago go
+        later = there + K.REFRESH_S * (n + 1)
+        assert K.refresh(10.0 + n, 20.0, now=later, wall=lambda: later, **kw)
+    kept = json.loads((private / K.CACHE_FILE).read_text())["places"]
+    assert len(kept) == K.CACHE_PLACES and home_key not in kept and zurich_key not in kept
+    K._write_json(K.CACHE_FILE, {"key": home_key, "at": FLY, "tried": FLY, "now": {"t": 3.0, "code": 0}, "hours": []})
+    assert K.kept(json.loads((private / K.CACHE_FILE).read_text())) == {}  # a file of the one-place shape holds none
+
+
+def test_the_destination_is_asked_for_rounded_and_nothing_is_asked_for_a_place_nobody_could_name(monkeypatch, private):
+    asked = []
+    monkeypatch.setattr(K, "refresh", lambda lat, lon, **kw: asked.append(K.rounded(lat, lon)) or True)
+    K.save({"place": {"name": "Pine Hollow", "lat": "40.0149", "lon": "-105.2705"}})
+    K.note_place(PHONE, 40.0, -105.3, "America/Denver", now=FLY - 600)
+    home, zurich = K.rounded(HOME["lat"], HOME["lon"]), K.rounded(ZURICH["lat"], ZURICH["lon"])
+    unknown = {"todays_events": [flight("Flight to Smallville (ZZ 1)", 17)]}
+    K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=unknown))
+    assert asked == [home]  # a destination no table knows: the line stays home's, and only home is asked for
+    known = {"todays_events": [flight("Flight to Zurich (LX 39)", 17, "Denver DEN")]}
+    K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=known))
+    assert asked == [home, zurich]  # the destination, to one decimal, and one place a read
+    K.save({"weather": False})
+    assert K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=known))["sky"] == "off"
+    assert asked == [home, zurich]  # weather off: nothing at all, flight or no flight
+    assert K.tile(src_at(FLY, state("off", w=two_places()), briefing=known), {"kind": "normal"}) is None
+
+
+def test_the_airports_table_is_the_large_airports_with_its_source_named():
+    codes, towns = K.airports()
+    assert len(codes) > 1000 and all(len(c) == 3 and c.isupper() for c in codes)
+    assert all(-90 <= lat <= 90 and -180 <= lon <= 180 for lat, lon in codes.values())
+    assert towns["san francisco"] == codes["SFO"] and towns["raleigh"] == towns["durham"] == codes["RDU"]
+    assert "portland" not in towns and "santiago" not in towns  # a name two far cities share is never guessed
+    head = K.AIRPORTS_FILE.read_text(encoding="utf-8").splitlines()[1]
+    assert "OurAirports" in head and "public domain" in head
+    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    assert "sky_airports.tsv" in readme and "OurAirports" in readme
+
+
+# ── the line ─────────────────────────────────────────────────────────
+
+MORNING = datetime(2026, 3, 24, 6, 50, tzinfo=DENVER).timestamp()   # just before sunrise
+LATE = datetime(2024, 1, 15, 21, 30, tzinfo=DENVER).timestamp()
+
+
+@pytest.mark.parametrize("now, code, t, rows, wind, want", [
     (NOON, 63, 7.0, [(63, 7), (61, 7), (3, 6)], 5, "Rain until 4 pm"),
     (NOON, 2, 12.0, [(2, 12), (61, 11), (63, 10)], 5, "Rain from 3 pm"),
     (NOON, 3, 9.0, [(3, 9), (95, 8)], 5, "Storms from 3 pm"),
@@ -646,56 +707,61 @@ def test_no_place_and_no_known_zone_is_no_tile():
     (EVENING, 2, -3.0, [(2, -4), (2, -5)], 5, "Partly cloudy, 23°"),
     (EVENING, 3, 1.0, [(3, 1), (3, 0), (71, -1)], 5, "Snow from 10 pm"),
     (DAWN, 0, -1.0, [(0, 0), (1, 4), (2, 9)], 5, "Dry today, high 48°"),  # before sunrise: the day ahead
+    # what falls later and stops the same day, or the same night: both hours
+    (NOON, 2, 12.0, [(2, 12), (61, 11), (63, 10), (3, 9)], 5, "Rain 3 to 5 pm"),
+    (MORNING, 3, 1.0, [(3, 1)] * 4 + [(73, 0)] * 3 + [(3, 1)], 5, "Snow 11 am to 2 pm"),
+    (NOON, 3, 1.0, [(3, 1)] * 2 + [(75, -2)] + [(3, -2)], 5, "Heavy snow 4 to 5 pm"),
+    (LATE, 3, 1.0, [(3, 1), (73, 0), (73, 0), (73, 0), (3, 0)], 5, "Snow 11 pm to 2 am"),
+    (NOON, 2, 12.0, [(2, 12)] * 7 + [(61, 9)] * 5 + [(3, 8)], 5, "Rain from 9 pm"),  # it stops after midnight: tomorrow's
 ])
-def test_one_short_line_for_the_rest_of_the_day_or_the_night(now, code, t, rows, wind, line):
+def test_one_short_line_for_the_rest_of_the_day_or_the_night(now, code, t, rows, wind, want):
     got = tile(now, state(w=weather(now, code, t, rows=rows, wind=wind)))
-    assert got["line"] == line
-    assert len(got["line"]) <= 22
-    for words in (got["line"], got["say"], got["label"]):
-        plain(words)
-    assert f"{got['temp'][:-1]} degrees" in got["say"]
+    assert got == {"line": want, "ask": ""}  # at home: the line alone, no place before it
+    assert len(want) <= 32  # the longest it gets is "Heavy snow 11:30 am to 12:30 pm": one line on a phone
+    plain(want)
 
 
-def test_the_sentence_names_the_sky_the_moon_the_temperature_and_the_place():
-    night = tile(EVENING, state(w=weather(EVENING, 0, -3.0, rows=[(0, -4)])))
-    assert night["say"] == "Clear, growing crescent moon, 27 degrees, clear tonight, 25°, in Pine Hollow."
-    assert (night["body"], night["band"], night["sky"]) == ("sky.svg#moon-1", "night", ["sky.svg#stars"])
-    rain = tile(NOON, state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)])))
-    assert rain["say"] == "Rain, 45 degrees, rain until 3 pm, in Pine Hollow." and rain["body"] == ""
-    sky_only = tile(EVENING, state("sky"))
-    assert re.fullmatch(r"Growing crescent moon, sunrise at 7:\d\d am, in Pine Hollow\.", sky_only["say"])
-    celsius = tile(NOON, state(w=weather(NOON, 0, 12.0), temp="C"))
-    assert celsius["temp"] == "12°"
+def test_the_line_names_the_place_only_when_the_forecast_is_not_for_home():
+    rows = [(2, 12), (61, 11), (63, 10)]
+    assert line(NOON, state(w=weather(NOON, 2, 12.0, rows=rows))) == "Rain from 3 pm"
+    trip = {"lat": 38.72, "lon": -9.14, "tz": "Europe/Lisbon", "at": NOON - 3600}
+    md = {"kind": "travel", "until": "", "why": "time zone"}
+    away = line(NOON, state(w=weather(NOON, 2, 12.0, rows=rows, place=trip), trip=trip), md, device_zone="Europe/Lisbon")
+    assert away == "Near Lisbon: rain from 9 pm"  # the place, then the line in lower case, on that place's clock
+    plain(away)
+    celsius = line(NOON, state(w=weather(NOON, 0, 12.0), temp="C"))
+    assert celsius == "Dry today, high 12°"
 
 
 # ── the payload ──────────────────────────────────────────────────────
 
-def test_home_carries_the_sky_ready_to_draw_and_none_when_off():
+def test_home_carries_the_line_and_nothing_of_a_picture_a_date_a_place_or_the_sun():
     src = F.sources()
-    assert H.build(src)["sky"] is None  # no sky read (a test, a resident): no tile
+    p = H.build(src)
+    assert p["forecast"] is None  # no weather read (a test, a resident): no line
+    assert "sky" not in p  # a copy of the app from before the line draws a picture from that key, and fails on a line
+    assert "day" not in p  # no date for the app to draw ("Tuesday, March 24")
     src.now = NOON
     src.sky = state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
-    got = H.build(src)["sky"]
-    assert set(got) == {"label", "temp", "line", "at", "read_at", "say", "ask", "scenery", "look", "band", "cover", "fall",
-                        "body", "x", "h", "sky", "land", "drift", "low", "still"}
-    assert (got["cover"], got["fall"], got["body"], got["temp"]) == ("wet", "rain", "", "45°")
-    src.sky = state("off")
-    assert H.build(src)["sky"] is None
+    assert H.build(src)["forecast"] == {"line": "Rain until 3 pm", "ask": ""}  # no label, temp, say, scenery or layers
+    src.sky = state(w=weather(NOON, 63, 7.0, age=K.STALE_S + 60))
+    assert H.build(src)["forecast"] == {"line": "", "ask": ""}  # an old reading: no sunset time in its place
+    src.sky = state("off", w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
+    assert H.build(src)["forecast"] is None
+    for gone in ("moon", "band", "body", "scene", "sceneries", "scenery_for", "MOON_NAMES"):
+        assert not hasattr(K, gone), gone
 
 
 def test_the_home_event_does_not_go_out_as_the_minutes_pass():
-    """The sky changes Home's signature only when what it draws changes,
-    never because its weather got a minute older; the sun takes a step
-    every BODY_STEP, a few times an hour."""
+    """The line changes Home's signature only when its words change,
+    never because its reading got a minute older."""
     a, b = F.sources(), F.sources()
     w = weather(NOON, 2, 12.0, rows=[(2, 12), (3, 11)])
     a.now, b.now = NOON, NOON + 60
     a.sky, b.sky = state(w=w), state(w=w)
     pa, pb = H.build(a), H.build(b)
-    assert pa["sky"] == pb["sky"]
+    assert pa["forecast"] == pb["forecast"] == {"line": "Dry today, high 54°", "ask": ""}
     assert H.signature(pa)
-    a.now = NOON - NOON % K.BODY_STEP + K.BODY_STEP  # the next step
-    assert H.build(a)["sky"]["x"] > pa["sky"]["x"]
 
 
 # ── the settings ─────────────────────────────────────────────────────
@@ -716,30 +782,26 @@ class FakeFE:
 def test_the_settings_page_checks_and_saves_sky_json(private):
     fe = FakeFE()
     page = K.SkySettings(fe)
-    assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "place": None,
-                          "matched": "Matched to your place: Denver.",  # the home zone's city, until he saves a place
-                          "sceneries": [{"id": k, "name": v["name"], **({"group": v["group"]} if v["group"] else {})}
-                                        for k, v in K.sceneries().items()],
-                          "follow": True, "following": "",
-                          "note": "Until you save your place, the sky is the one near Denver, with no weather."}
-    out = page.save({"sky": "weather", "temp": "C"})
-    assert out["sky"] == "weather" and out["temp"] == "C" and out["saved"] and fe.home.changes == 1
+    note = "No forecast until you save your home place, or your phone says where it is."
+    assert page.get() == {"weather": True, "temp": "F", "wind": "mph", "place": None, "follow": True, "following": "",
+                          "note": note}  # one switch, the units, Follow where I am, the home place: no scenery
+    plain(note)
+    out = page.save({"weather": False, "temp": "C"})
+    assert out["weather"] is False and out["temp"] == "C" and out["saved"] and fe.home.changes == 1
+    assert page.save({"weather": True})["weather"] is True
     out = page.save({"place": {"name": " Pine\nHollow <b> ", "lat": "40.01494", "lon": -105.27049}})
     assert out["place"] == {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27} and out["note"] == ""
-    assert out["matched"] == "Matched to your place: Mountains."
     raw = json.loads((private / K.STATE_FILE).read_text())
     assert raw == {"sky": "weather", "temp": "C", "place": {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27,
-                                                            "tz": "America/Denver"}}  # no scenery: Mountains, the default
+                                                            "tz": "America/Denver"}}
     assert stat.S_IMODE((private / K.STATE_FILE).stat().st_mode) == 0o600
-    out = page.save({"scenery": "coast", "still": True})
-    assert (out["scenery"], out["still"], out["matched"]) == ("coast", True, "") and fe.home.changes == 3
-    assert json.loads((private / K.STATE_FILE).read_text())["scenery"] == "coast"
-    for bad in ({}, {"sky": "loud"}, {"temp": "K"}, {"wind": "knots"}, {"place": {"lat": 91, "lon": 0}},
-                {"place": {"lat": "north", "lon": 3}}, {"colour": "red"}, "sky", {"scenery": "moon"}, {"scenery": True},
-                {"still": "yes"}, {"still": 1}):
+    for bad in ({}, {"weather": "on"}, {"weather": 1}, {"sky": "sky"}, {"sky": "loud"}, {"temp": "K"}, {"wind": "knots"},
+                {"place": {"lat": 91, "lon": 0}}, {"place": {"lat": "north", "lon": 3}}, {"colour": "red"}, "sky",
+                {"scenery": "coast"}, {"still": True}):
         with pytest.raises(ValueError) as e:
             page.save(bad)
         plain(str(e.value))
+    assert fe.home.changes == 3
     assert page.save({"place": None})["place"] is None
 
 
@@ -765,6 +827,7 @@ def test_the_trip_days_are_a_typed_setting_and_no_policy():
     assert "home.sky.trip_days" in P.SETTINGS and not P.is_policy_key("home.sky.trip_days")
     assert P.code_default("home.sky.trip_days") == K.TRIP_DAYS
     assert P.check_value("home.sky.trip_days", "5") == 5
+    assert not {"home.sky.city_km", "home.sky.coast_km"} & set(P.SETTINGS)  # no setting for a scenery
 
 
 # ── the route ────────────────────────────────────────────────────────
@@ -826,8 +889,11 @@ def test_home_here_keeps_the_trip_and_reads_home_again(private):
 
 # ── the CLI ──────────────────────────────────────────────────────────
 
-def test_the_cli_sets_the_mode_the_place_the_units_and_the_scenery_and_shows_the_scene(private, monkeypatch, capsys):
+def test_the_cli_sets_the_mode_the_place_and_the_units_and_shows_the_line(private, monkeypatch, capsys):
     monkeypatch.setattr(K.time, "time", lambda: NOON)
+    assert K.main(["mode", "off"]) == 0 and K.load()["sky"] == "off"
+    capsys.readouterr()
+    assert K.main(["tile"]) == 0 and json.loads(capsys.readouterr().out) is None
     assert K.main(["mode", "weather"]) == 0
     assert K.main(["place", "--name", "Pine Hollow", "--lat", "40.0149", "--lon", "-105.2705"]) == 0
     assert K.main(["units", "--temp", "C", "--wind", "kmh"]) == 0
@@ -835,306 +901,20 @@ def test_the_cli_sets_the_mode_the_place_the_units_and_the_scenery_and_shows_the
     assert K.main(["show"]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown["sky"] == "weather" and shown["temp"] == "C" and shown["place"]["tz"] == "America/Denver"
-    assert shown["weather"] is None
+    assert shown["weather"] is None and "scenery" not in shown and "still" not in shown
+    K._write_json(K.CACHE_FILE, weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
+    assert K.main(["show"]) == 0
+    assert json.loads(capsys.readouterr().out)["weather"] == [
+        {"place": "40.0,-105.3", "read_at": NOON - 600, "tried_at": NOON - 600}]  # each place kept, by its key
     assert K.main(["tile"]) == 0
-    got = json.loads(capsys.readouterr().out)
-    assert got["label"] == "Pine Hollow" and got["band"] == "day" and got["temp"] == "" and got["scenery"] == "mountain"
-    assert K.main(["scenery", "desert"]) == 0 and K.main(["still", "on"]) == 0
-    capsys.readouterr()
-    assert K.main(["tile"]) == 0
-    got = json.loads(capsys.readouterr().out)
-    assert got["scenery"] == "desert" and got["still"] is True and got["land"][0] == "scenery/desert.svg#far"
+    assert json.loads(capsys.readouterr().out) == {"line": "Rain until 3 pm", "ask": ""}
     assert K.main(["place", "--lat", "100", "--lon", "1"]) == 1
     assert "Latitude runs" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         K.main(["place", "--lat", "40", "--lon", "1", "--tz", "Mars/Olympus"])
-
-
-# ── the sprite sheet ─────────────────────────────────────────────────
-
-SVG = REPO / "botcore" / "botcore" / "chat" / "webui" / "sky.svg"
-
-
-def test_sky_svg_and_the_scenery_files_are_what_the_script_draws():
-    for path, text in S.files().items():
-        assert path.read_text(encoding="utf-8") == text, f"run python3 scripts/sky_sprites.py ({path.name})"
-    assert sorted(p.name for p in S.SCENERY_DIR.glob("*.svg")) == sorted(p.name for p in S.files() if p != S.OUT)
-
-
-def test_each_sprite_is_whole_cells_inside_its_box_and_named_once():
-    for path, order in [(SVG, S.ORDER)] + [(S.SCENERY_DIR / f"{k}.svg", list(v)) for k, v in S.LAYERS.items()]:
-        text = path.read_text(encoding="utf-8")
-        found = re.findall(r'<symbol id="([a-z0-9-]+)" viewBox="(-?\d+) (-?\d+) (\d+) (\d+)" shape-rendering="crispEdges">(.*?)</symbol>',
-                           text)
-        assert [f[0] for f in found] == order and len(set(order)) == len(order), path.name
-        for name, x0, y0, w, h, body in found:
-            for d in re.findall(r' d="([^"]+)"', body):
-                assert re.fullmatch(r"(M\d+ -?\d+h\d+v\d+h-\d+z)+", d), (name, d[:80])
-                for x, y, rw, rh in re.findall(r"M(\d+) (-?\d+)h(\d+)v(\d+)h-\d+z", d):
-                    assert int(x0) <= int(x) and int(x) + int(rw) <= int(x0) + int(w), (name, x, rw)
-                    assert int(y0) <= int(y) and int(y) + int(rh) <= int(y0) + int(h), (name, y, rh)
-        assert "<script" not in text and "href" not in text and "style" not in text  # shapes only
-    assert len([i for i in S.ORDER if re.fullmatch(r"moon-\d", i)]) == 8
-    assert len(SVG.read_text(encoding="utf-8")) < 40_000  # every page reads it: the bodies, the sky, the weather
-    for k in S.LAYERS:
-        assert (S.SCENERY_DIR / f"{k}.svg").stat().st_size < 20_000  # one scenery's land, read only while it shows
-
-
-def test_the_server_names_each_scenerys_layers_as_the_sheet_draws_them():
-    got = K.sceneries()
-    assert list(got)[:4] == ["mountain", "city", "desert", "coast"] and K.DEFAULT_SCENERY == "mountain"
-    assert {k: got[k]["roles"] for k in S.LAYERS} == S.LAYERS
-    assert {k: got[k]["name"] for k in S.NAMES} == S.NAMES
-    assert all(got[k]["look"] == k and got[k]["group"] == "" and got[k]["snow"] for k in S.NAMES)
-    assert K.choices()[:5] == ("match", "mountain", "city", "desert", "coast") and len(K.choices()) == 1 + len(got)
-
-
-def test_a_scenery_is_a_file_present_and_one_taken_away_falls_back(tmp_path, monkeypatch):
-    """The sceneries are the files present: one added is a choice with its
-    title as its name; one gone is no choice, and a setting naming it
-    matches the place again."""
-    import shutil
-    for k in ("mountain", "coast"):
-        shutil.copy(S.SCENERY_DIR / f"{k}.svg", tmp_path / f"{k}.svg")
-    (tmp_path / "harbour-town.svg").write_text('<svg><title>Harbour Town</title><symbol id="far"/><symbol id="near"/></svg>')
-    (tmp_path / "Bad Name.svg").write_text('<svg><title>No</title><symbol id="far"/></svg>')
-    (tmp_path / "untitled.svg").write_text('<svg><symbol id="far"/></svg>')
-    monkeypatch.setattr(K, "SCENERY_DIR", tmp_path)
-    K.sceneries.cache_clear()
-    try:
-        assert list(K.sceneries()) == ["mountain", "coast", "harbour-town"]
-        assert K.sceneries()["harbour-town"] == {"name": "Harbour Town", "roles": ("far", "near"), "look": "harbour-town",
-                                                 "group": "", "snow": True}
-        assert K.settings({"scenery": "harbour-town"})["scenery"] == "harbour-town"
-        assert K.settings({"scenery": "desert"})["scenery"] == "match"  # its file is gone
-        st = state("sky")
-        st.update(scenery="harbour-town")
-        assert tile(NOON, st)["land"] == ["scenery/harbour-town.svg#far", "scenery/harbour-town.svg#near"]
-    finally:
-        K.sceneries.cache_clear()
-
-
-def test_the_land_stays_under_the_bodies_and_what_stands_on_it_right_of_the_vote_buttons():
-    """No land is higher than row 8, where the sun and the moon rise (rows
-    0 to 15 of the land); a house, a water tower, a boat or a lighthouse
-    stands right of column 300, which is right of the vote buttons on a
-    phone (the city's windows are on every block)."""
-    for scenery in S.SCENERIES:
-        sheet = S.land_sheet(scenery)
-        for role in S.LAYERS[scenery]:
-            cells, _box = sheet[role]
-            top = min(y for _x, y in cells)
-            if role in ("far", "mid", "near", "sea", "tree-far", "tree"):
-                assert top >= 8, (scenery, role, top)
-            if role in ("house", "door", "window", "smoke") and (scenery, role) != ("city", "window"):
-                assert min(x for x, _y in cells) >= 300, (scenery, role)
-                assert top >= 1, (scenery, role)  # never up against the greeting
-
-
-# ── the city pack ────────────────────────────────────────────────────
-
-import sky_cities as C  # noqa: E402
-
-NO_SNOW = ("san-francisco", "los-angeles", "rome", "sydney", "brisbane", "singapore")
-
-
-def test_each_city_is_a_file_that_says_where_it_is_and_whether_it_snows():
-    got = K.sceneries()
-    cities = [k for k, v in got.items() if v["group"] == "Cities"]
-    assert sorted(cities) == sorted(C.CITIES) and len(cities) == 16
-    assert [got[k]["name"] for k in cities] == sorted(got[k]["name"] for k in cities)  # listed by name
-    for k in cities:
-        name, _draw, lat, lon, km, snow = C.CITIES[k]
-        assert got[k]["name"] == name and got[k]["look"] == "city" and got[k]["at"] == (lat, lon) and got[k]["km"] == km
-        assert got[k]["snow"] is snow and (k in NO_SNOW) is (not snow)
-    page = K.page(K.settings({}))
-    assert {"id": "paris", "name": "Paris", "group": "Cities"} in page["sceneries"]
-    assert {"id": "mountain", "name": "Mountains"} in page["sceneries"]
-
-
-@pytest.mark.parametrize("lat, lon, want", [
-    (37.77, -122.42, "san-francisco"), (37.34, -121.89, "san-francisco"),  # the city, and the far end of its bay
-    (47.37, 8.54, "zurich"), (47.5, 8.7, "city"),  # a small city matches close in only; farther, a city all the same
-    (48.86, 2.35, "paris"), (-33.87, 151.21, "sydney"), (1.3, 103.8, "singapore"),
-    (40.0149, -105.2705, "mountain"),  # the tests' home: beyond its big city's reach
-])
-def test_match_my_place_finds_a_named_city_within_its_reach(table_defaults, lat, lon, want):
-    assert K.scenery_for(lat, lon) == want
-
-
-@pytest.mark.parametrize("city", NO_SNOW)
-def test_where_it_never_snows_snow_is_drawn_as_rain_and_the_words_stay(city):
-    _name, _draw, lat, lon, _km, _snow = C.CITIES[city]
-    place = {"name": "Somewhere", "lat": lat, "lon": lon, "tz": "UTC"}
-    for code, drawn, low in ((73, "rain", "rain-low"), (75, "rain-heavy", "rain-low"), (66, "rain", "rain-low")):
-        st = state(w=weather(NOON, code, -1.0, rows=[(code, -1)] * 4, place=place), place=place)
-        st.update(scenery=city)
-        got = tile(NOON, st)
-        assert got["scenery"] == city and got["look"] == "city" and got["fall"] == drawn, code
-        assert "sky.svg#rain" in got["sky"] and got["low"] == [f"sky.svg#{low}"] and "sky.svg#snow" not in got["sky"]
-        assert got["say"].split(",")[0] == K.WMO[code][2]  # the words are the report's: snow, freezing rain
-    st = state(w=weather(NOON, 73, -1.0, rows=[(73, -1)] * 4))
-    st.update(scenery="paris")
-    assert tile(NOON, st)["fall"] == "snow"  # a city where it snows draws snow
-
-def folded(cid):
-    """A city's layers with each landmark layer (<layer>-mark) folded back into its layer, and its roles without them."""
-    drawn, roles = C.layers(cid)
-    out = {r: dict(c) for r, c in drawn.items() if not r.endswith("-mark")}
-    for r, c in drawn.items():
-        if r.endswith("-mark"):
-            out[r[:-5]].update(c)
-    return out, tuple(dict.fromkeys(r.removesuffix("-mark") for r in roles))
-
-
-
-def test_each_city_stands_inside_the_land_and_its_landmarks_where_a_phone_shows_them():
-    for cid in C.CITIES:
-        drawn, roles = folded(cid)
-        for role in roles:
-            cells = drawn[role]
-            assert all(0 <= x < S.LW and 1 <= y < S.LH for x, y in cells), (cid, role)
-        marks = [x for r in ("house", "door") for x, y in drawn[r] if y < 12]  # above where Home starts to fade the land
-        shown = [x for x in marks if 280 <= x <= 415]  # right of the vote buttons on a 390 px phone
-        assert len(shown) > 40 and len(shown) > len(marks) / 2, (cid, len(shown), len(marks))
-        assert (S.SCENERY_DIR / f"{cid}.svg").stat().st_size < 20_000, cid
-
-
-def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mirrored_edges():
-    """Denver's and Zurich's mountains are one wall across the whole width,
-    never single peaks: in every column the range stands higher than row 12,
-    and snow lies on it. Every city keeps its landmarks off the outer
-    columns, which a wide window shows mirrored: what stands there is no
-    taller than a row of houses (Boston's brick rows reach row 11)."""
-    for cid in ("denver", "zurich"):
-        drawn, roles = folded(cid)
-        assert roles[:3] == ("mid", "cap", "far"), cid  # the range at the back, its snow, the pale city in front
-        tops = {}
-        for x, y in drawn["mid"]:
-            tops[x] = min(y, tops.get(x, S.LH))
-        assert sorted(tops) == list(range(S.LW)) and max(tops.values()) <= 12, cid
-        assert len(drawn["cap"]) > 300, cid
-    for cid in C.CITIES:
-        drawn, _roles = folded(cid)
-        edge = [x for r in ("house", "gold", "door") for x, y in drawn[r] if y < 11 and not 200 <= x < 440]
-        assert not edge, (cid, sorted(set(edge))[:5])
-
-
-def test_fuji_stands_clear_the_stepped_tower_narrows_and_the_sign_is_nine_letters_on_the_hills():
-    """Tokyo's volcano is a cone with a flat top and snow under its
-    outline, with nothing in front of it above row 12; New York's stepped
-    tower narrows from its shaft through its crown and mast to the antenna
-    (a tower, not a block), the river in front across the whole width; Los
-    Angeles's sign is nine pale letters standing on its green hills."""
-    drawn, roles = folded("tokyo")
-    assert roles[:3] == ("mid", "cap", "far")
-    summit = min(y for _x, y in drawn["mid"])
-    cone = {x for x, y in drawn["mid"] if y < 12}
-    assert len([x for x, y in drawn["mid"] if y == summit]) >= 5 and len(cone) > 30
-    assert not cone & {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 12}
-    snow_tops = [(x, y) for x, y in drawn["cap"] if (x, y - 1) not in drawn["cap"]]
-    assert len(drawn["cap"]) > 60 and all((x, y - 1) in drawn["mid"] for x, y in snow_tops)  # under the outline
-    drawn, _roles = folded("new-york")
-    widths = [len([x for x, y in drawn["door"] if y == row and 300 <= x <= 316]) for row in range(1, 17)]
-    assert widths == sorted(widths) and widths[0] == 1 and max(widths) == 7, widths
-    assert {x for x, y in drawn["sea"] if y == 17} == set(range(S.LW))
-    drawn, roles = folded("los-angeles")
-    assert roles[0] == "near" and roles.index("cap") < roles.index("far")
-    row = sorted(x for x, y in drawn["cap"] if y == min(y for _x, y in drawn["cap"]))
-    assert len([x for x in row if x - 1 not in row]) == 9  # nine letters, a gap between each
-    assert all((x, y) in drawn["near"] for x, y in drawn["cap"])  # standing on the hills, not in the sky
-
-
-def _widths(cells, x0, x1, rows):
-    return [len([x for x, y in cells if y == row and x0 <= x <= x1]) for row in rows]
-
-
-def test_the_obelisk_and_the_dome_the_shells_and_the_arch_and_the_two_black_towers_stand_where_home_shows_them():
-    """Washington's obelisk is a slim shaft from row 1, higher than
-    anything else, the great dome stands on its colonnade above row 16
-    and the city behind stays low; Sydney's shells rise to points in front
-    of the arch, whose two chords stand apart over its deck, with the gold
-    turret above row 8; Chicago's tube tower steps in to its top and two
-    antennas, and the tapering tower carries two masts, over a wall of
-    towers. All of it stands in rows 1 to 16, where Home shows the land."""
-    drawn, _roles = folded("washington-dc")
-    stone = {c for r in ("house", "door") for c in drawn[r]}
-    assert (290, 1) in stone and all(0 < w <= 3 for w in _widths(stone, 286, 294, range(2, 17)))
-    assert min(y for x, y in stone if not 286 <= x <= 294) > 1  # the obelisk is the tallest
-    dark = sorted(x for x, y in drawn["door"] if y == 13 and 340 <= x <= 372 and drawn["door"][(x, y)] == "#")
-    assert len(dark) >= 7 and all(b - a == 2 for a, b in zip(dark, dark[1:]))  # the columns, dark between them
-    assert min(y for x, y in drawn["house"] if 346 <= x <= 366) <= 3 and min(y for _x, y in drawn["far"]) >= 13
-    drawn, _roles = folded("sydney")
-    shells = {c for r in ("house", "door") for c in drawn[r] if 276 <= c[0] <= 320 and c[1] < 15}
-    top = {x: min(y for xx, y in shells if xx == x) for x in {x for x, _y in shells}}
-    points = [x for x in top if x + 1 in top and top[x + 1] - top[x] >= 3]
-    assert points and min(top.values()) <= 4 and len([c for c in shells if drawn["house"].get(c) == "#"]) > 120
-    chords = sorted(y for x, y in drawn["door"] if x == 374 and y < 12)
-    assert chords[0] <= 4 and chords[-1] - chords[0] >= 2 and all((x, 12) in drawn["door"] for x in range(330, 422))
-    assert drawn["gold"] and max(y for _x, y in drawn["gold"]) < 8
-    drawn, _roles = folded("chicago")
-    widths = _widths(drawn["door"], 290, 310, range(4, 17))
-    assert widths == sorted(widths) and len(set(widths)) >= 3 and _widths(drawn["door"], 290, 310, range(1, 4)) == [2, 2, 2]
-    assert _widths(drawn["door"], 390, 406, range(2, 6)) == [2, 2, 2, 2]
-    widths = _widths(drawn["door"], 390, 406, range(6, 18))
-    assert widths == sorted(widths) and widths[0] < widths[-1]  # it tapers
-    wall = {x for r in ("far", "mid") for x, y in drawn[r] if y == 12}
-    assert set(range(200, 440)) <= wall
-
-
-def test_the_deck_is_pale_the_needle_stands_on_its_legs_and_the_bridges_and_row_houses_come_up_where_home_shows_them():
-    """Singapore's deck across its three towers is pale (the wall's colour,
-    not the roof's red) and reaches past the last tower; Seattle's needle
-    has its wide saucer, its waist and its legs spread, in front of the
-    volcano, whose top stands clear of the towers; Brisbane's bridge peaks
-    over each pier and dips between them, its deck at row 13; Boston's
-    brick row houses stand above row 16."""
-    drawn, _roles = folded("singapore")
-    deck = sorted(x for x, y in drawn["house"] if y == 5)
-    assert deck[0] < 332 and deck[-1] >= 376 and all(drawn["house"][(x, 5)] == "#" for x in deck)
-    assert not [c for c, tone in drawn["house"].items() if tone == "+"]  # no roof red
-    drawn, roles = folded("seattle")
-    assert roles[:3] == ("mid", "cap", "far")
-    needle = {c for r in ("house", "door") for c in drawn[r] if 280 <= c[0] <= 304}
-    saucer, waist, legs = (_widths(needle, 280, 304, [row])[0] for row in (4, 9, 17))
-    assert saucer >= 13 and waist <= 3 and legs == 3
-    feet = sorted(x for x, y in needle if y == 17)
-    assert feet[-1] - feet[0] >= 9
-    summit = min(y for _x, y in drawn["mid"])
-    peak = [x for x, y in drawn["mid"] if y == summit]
-    assert summit <= 3 and not {x for r in ("far", "house", "door") for x, y in drawn[r] if y < 7} & set(peak)
-    drawn, _roles = folded("brisbane")
-    over = {px: min(y for x, y in drawn["door"] if x == px) for px in (288, 312, 336)}
-    assert over[288] <= 3 and over[336] <= 3 and over[312] >= 8
-    assert all((x, 13) in drawn["door"] for x in range(258, 367))
-    drawn, _roles = folded("boston")
-    assert len([x for (x, y), tone in drawn["house"].items() if x < 280 and y <= 15 and tone == "+"]) > 200
-
-
-def test_a_landmarks_windows_and_gilding_show_and_sky_css_colours_every_layer():
-    """A window drawn on a landmark lies over it (London's clock face), a
-    landmark drawn over a skyline's window hides it, and every layer any
-    scenery file names has its colour rule in sky.css."""
-    drawn, roles = folded("london")
-    assert roles.index("window") > roles.index("house") and (292, 8) in drawn["window"] and (292, 8) in drawn["house"]
-    drawn, _roles = folded("sydney")  # the turret and the bridge drawn over the city's lit windows
-    assert len(drawn["window"]) > 50 and not set(drawn["window"]) & {c for r in ("house", "gold", "door") for c in drawn[r]}
-    drawn, roles = folded("denver")
-    assert "gold" in roles and all(280 <= x <= 300 for x, _y in drawn["gold"])
-    css = (S.OUT.parent / "sky.css").read_text(encoding="utf-8")
-    for k, v in K.sceneries().items():
-        for role in v["roles"]:
-            assert f'use[href$="#{role}"]' in css, (k, role)
-
-
-def test_what_falls_low_repeats_every_few_rows_so_it_can_wrap():
-    sheet = S.sheet()
-    for name in ("rain-low", "drizzle-low", "sleet-low", "snow-low"):
-        cells, box = sheet[name]
-        assert box == f"0 -{S.FALL} {S.LW} {S.LH + S.FALL}"
-        for (x, y), tone in cells.items():
-            if y + S.FALL < S.LH:
-                assert cells.get((x, y + S.FALL)) == tone, (name, x, y)
+    for gone in (["mode", "sky"], ["scenery", "coast"], ["still", "on"]):
+        with pytest.raises(SystemExit):
+            K.main(gone)
 
 
 if __name__ == "__main__":

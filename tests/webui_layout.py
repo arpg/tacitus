@@ -91,7 +91,7 @@ def status_summary():
               "since": now - 1800, "read": True},
              {"id": "mail-service", "level": "warn", "title": "Outlook is not answering",
               "line": "Outlook is not answering, so mail is not read for now.",
-              "todo": "Nothing to do. Tacitus keeps trying, and the light turns green when Outlook answers again.",
+              "todo": "Nothing to do. Tacitus keeps trying, and the light clears when Outlook answers again.",
               "since": now - 7200, "read": False}]
     return {"level": "warn", "line": "2 things need a look", "conditions": conds, "history": hist, "news": 1,
             "as_of": now}

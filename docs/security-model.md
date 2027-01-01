@@ -1191,10 +1191,20 @@ The other modules that reach the network log there too
 `list_digest.py`'s redirect walk (each HEAD hop), and `poll_filler.py`'s reads
 and submissions (host, poll id, the fields sent and their sizes). An owner
 process writes the same records to the owner-private `outbound-owner.jsonl`
-instead. The bot's weather read for Home's sky scene (`sky.py`, off unless the
-owner picks "Weather too") is an owner process and logs there: one GET to
-`api.open-meteo.com` with the place rounded to 0.1 degree, at most every 30
-minutes (docs/webchat.md, The sky). `poll_filler.py fill-poll` puts only the
+instead. The bot's weather read for the forecast line at the top of Today
+(`sky.py`) is an owner process and logs there. Weather is on by default: an
+install that knows an exact place (a home place the owner saved, a place his
+phone sent with his permission, a "Where am I?" place, or a calendar place:
+a trip block's, or on the day he flies the place his flight goes to, so the
+rounded place of his destination is sent too)
+asks Open-Meteo for the forecast at that place, one GET to
+`api.open-meteo.com` with the place rounded to 0.1 degree (about 11 km) and
+a request that the answer name that place's time zone (`timezone=auto`), at
+most every 30 minutes and only while a device reads Home or one looked in
+the last two hours. An install that never gave a place sends nothing. To
+turn it off: Settings, Home, Weather, or `python3 preprocessor/sky.py mode
+off` as the owner; off also deletes what the phone reported about where it
+is (docs/webchat.md, Weather). `poll_filler.py fill-poll` puts only the
 user's configured display name on a poll and refuses any other `--name`.
 `email_to_pdf.py` renders with scripts off, the browser context offline and every
 request the mail's HTML makes aborted, so a receipt PDF fetches no image or
@@ -2931,7 +2941,7 @@ notices in the owner's store until he marks each one seen (Got it), in his own w
 chat only: a relayed session can read a notice's plain words and cannot mark it seen. These are: the
 sealed-mail tripwire and an outbound review where a protection did not hold (red, with
 a push), and an outbound review with requests to look at, the persistence watch and
-the preference-rule digest (yellow). Each also stays in the light's two-week history.
+the preference-rule digest (a warning). Each also stays in the light's two-week history.
 In debug mode the health room logs each post as written. When the light is not
 running, each one posts. The light reads what comes from the resident's space (the
 breakers, user-profile.json) as a condition in fixed words only. It shows a

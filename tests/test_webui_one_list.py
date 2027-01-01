@@ -125,7 +125,7 @@ def test_the_opened_item_stands_out_from_its_neighbours(app):
         page.emulate_media(color_scheme=scheme)
         shut = wait_for(lambda: row.evaluate(look))
         opened(page, "proposal:task-s2")
-        wait_for(lambda: (g := row.evaluate(look))[0] != shut[0] and g[1] != shut[1] and g, msg=scheme)  # a tinted ground, an accent ring
+        wait_for(lambda: (g := row.evaluate(look))[0] != shut[0] and g[1] != shut[1] and g, msg=scheme)  # the wash for its ground, a ring in the ink
         page.click("#item-back")                                                     # closed again: as its neighbours
         wait_for(lambda: row.evaluate(look) == shut, msg=scheme)                     # its urgency edge kept
     assert not errors, errors
