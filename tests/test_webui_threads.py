@@ -77,6 +77,38 @@ def test_a_link_to_a_thread_opens_it_over_its_channel_and_back_goes_to_the_chann
     assert not errors, errors
 
 
+def test_back_in_a_conversation_leaves_history_as_the_phones_own_back_does(app):
+    """The row back of an open conversation goes back in history when the
+    list it leads to is the entry behind: the phone's own Back then goes on
+    to the place before that list, never into the conversation just left,
+    and a second tap before the page moves takes no second step. A link on
+    a fresh page has no such entry behind: Back shows the list and the app
+    stays on screen."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(**PHONE)
+    _talk(page)
+    page.locator("#channel-list .chip.room", has_text="Example project").click()
+    expect(page.locator("#talk-name")).to_have_text("Example project")
+    page.locator("#messages .trow .rline").first.click()  # Chat, then the project's list, then its conversation
+    expect(page.locator("#to-channel")).to_have_text("Example project")
+    page.evaluate("$('to-channel').click(); $('to-channel').click()")  # two taps before the page moves
+    expect(page.locator("#to-channel")).to_be_hidden()
+    expect(page.locator("#talk-name")).to_have_text("Example project")  # one step back, not two
+    page.go_back()  # the phone's own Back
+    expect(page.locator("#talk-name")).to_have_text("Chat")
+    expect(page.locator("#to-channel")).to_be_hidden()  # the list before, not the conversation again
+    link = page.evaluate("([c, t]) => hashFor(c, t)", [W.MAIN, W.WEEKLY])
+    base = page.url.split("#")[0]
+    page.goto("about:blank")
+    page.goto(base + link)  # a fresh page on a conversation: the entry behind is no place of the app
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
+    page.click("#to-channel")
+    expect(page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")).to_be_visible()
+    expect(page.locator("#to-channel")).to_be_hidden()
+    assert not errors, errors
+
+
 def test_a_late_reply_in_an_old_thread_moves_no_row(app):
     """A reply the bot posts in the oldest thread keeps that thread's row in
     its place: its reply line, its last words and its count of new messages change,

@@ -2059,7 +2059,10 @@ nothing showed on the right and the item did not leave the list.
 - **Back.** Back in the thread's header, Escape, and the browser's Back
   return the chat pane to the conversation's list as it was; a row tapped
   while another item is open replaces it in the history, so Back goes to
-  the list. A link to an item (`#/item/<ref>`, a card's pointer, a push)
+  the list. Back and Escape leave history as the browser's Back does when
+  the entry behind is the place the item was opened from (Home beside
+  the conversation, Back goes back), so the browser's Back never opens the
+  item again. A link to an item (`#/item/<ref>`, a card's pointer, a push)
   opens it this way; a fresh page opens the conversation under it.
 - **A phone.** Below 900 px the action list is in the Today tray.
   Selecting an item opens its thread full-screen. Back restores the tray
@@ -3040,6 +3043,18 @@ pointer, Find) opens it under Everything from Everything and under the
 project from the project; a fresh page opens it under Everything. Each
 history entry keeps the colour it showed (`history.state`), so Back,
 forward and a reload show it again.
+
+**Back goes back.** An entry the app makes also keeps the address it left
+(`from` in `history.state`, `goTo`). The row back of a conversation and
+Back of an item (`goBack`) go back in history when that address is the
+place they lead to. The phone's own Back after them then goes on to the
+place before, never into what was just left, and a second tap before the
+page moves takes no second step. With no such entry behind (a link on a
+fresh page, a notification, a link from another conversation) they move on
+to the place, as a link does. Either way the list is where it was left,
+and the composer is the place's at once, before the page moves, so words
+typed right after Back are its draft and Send posts them there
+(`S.leaving`, `target`).
 
 **Sessions follow threads, as before.** The bot's side is unchanged. In
 the EA channel each thread is its own session (`chat_sessions`, default

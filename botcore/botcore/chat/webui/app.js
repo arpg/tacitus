@@ -2206,7 +2206,7 @@ function openItem(ref, from = location.hash) {
   if (!ref) return;
   if (S.item === ref) { loadItem(ref); $('item-title').focus({ preventScroll: true }); return; } // its row again: read anew
   if (!S.item) S.itemFrom = { hash: from, today: $('today-tray').open };
-  if (S.item) location.replace(itemHash(ref)); else goTo(itemHash(ref)); // one entry from the list to the items (route shows it)
+  goTo(itemHash(ref), Boolean(S.item)); // one entry from the list to the items (route shows it)
 }
 function showItem(ref) {
   const was = S.item;
@@ -2241,7 +2241,7 @@ function hideItem() {
 const itemBack = () => {
   const c = chan(S.channel) || mainChannel();
   S.returnToday = true;
-  goTo(S.itemFrom?.hash || (c ? hashFor(c.id, S.channel === c.id ? S.thread : '') : hashFor(HOME)));
+  goBack(S.itemFrom?.hash || (c ? hashFor(c.id, S.channel === c.id ? S.thread : '') : hashFor(HOME)));
 };
 // Its title, its project in its colour, and where it stands (its kind, how urgent, Working, what a send left open).
 function itemHead(it, x) {
@@ -2818,9 +2818,9 @@ async function openThread(ch, tk, token) {
 
 /* -- Routing -------------------------------------------------------- */
 
-function parseHash() {
+function parseHash(hash = location.hash) {
   const dec = (s) => { try { return decodeURIComponent(s || ''); } catch { return ''; } };
-  const [ch, tk, id] = location.hash.replace(/^#\/?/, '').split('/');
+  const [ch, tk, id] = hash.replace(/^#\/?/, '').split('/');
   return { ch: dec(ch), tk: dec(tk), id: dec(id) };
 }
 
@@ -3186,10 +3186,10 @@ function grow() {
   ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
 }
 
-// Where a post goes: the hash, which a click changes at once, while the
-// route that follows it runs a moment later.
+// Where a post goes: the hash, which a click changes at once (or the place a Back is leaving for, S.leaving), while
+// the route that follows it runs a moment later.
 function target() {
-  const { ch, tk } = parseHash();
+  const { ch, tk } = parseHash(S.leaving || location.hash);
   return chan(ch) ? { ch, tk: tk && tk !== NEW_THREAD ? tk : null } : { ch: S.channel, tk: null };
 }
 
@@ -3258,7 +3258,17 @@ function swapDraft() {
 // A move to another place changes the hash and the composer in one step.
 // The route runs a task after the hash changes; words typed in between
 // would go to the old place's draft while Send posts to the new place.
-function goTo(hash) { location.hash = hash; swapDraft(); }
+// The entry it makes keeps the address it left (`from`, in history.state beside the pick); `swap` takes the current
+// entry's place and keeps what that one left. The on-screen Back of a conversation or an item reads it (goBack): with
+// its place in the entry behind it leaves history as the phone's own Back does, once however often it is tapped, and
+// the composer is that place's at once (S.leaving, until the hash changes); else it moves on there, as a link does.
+function goTo(hash, swap = false) {
+  const was = location.hash, from = swap ? (history.state || {}).from : was;
+  if (swap) location.replace(hash); else location.hash = hash;
+  if (from && location.hash !== was) try { history.replaceState({ from }, ''); } catch { /* Back moves on, as from a link */ }
+  swapDraft();
+}
+const goBack = (to) => { if ((history.state || {}).from !== to || history.length < 2) goTo(to); else if (!S.leaving && !S.halted) { S.leaving = to; history.back(); swapDraft(); } };
 
 // The files waiting for Send, a chip each: its name, its size, and a cross
 // that takes it off. An edit hides them: they wait for the draft's send.
@@ -6523,7 +6533,7 @@ async function init() {
     if (type === 'error' && !img.dataset.again) { img.dataset.again = '1'; setTimeout(() => img.setAttribute('src', img.getAttribute('src')), 1500); }
   }, true));
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
-  window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
+  window.addEventListener('hashchange', () => { S.leaving = ''; if (!S.halted) route(); }); // a stopped app renders nothing
   $('today-open').addEventListener('click', openToday);
   peekPull();
   $('today-close').addEventListener('click', closeToday);
@@ -6543,7 +6553,7 @@ async function init() {
     goTo(hashFor(row.dataset.channel || S.channel, row.dataset.thread));
   });
   $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
-  $('to-channel').addEventListener('click', () => goTo(backHash()));
+  $('to-channel').addEventListener('click', () => goBack(backHash()));
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
   $('talk-q').addEventListener('input', () => { drawRows(); talkSearchSoon(); });
   $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
