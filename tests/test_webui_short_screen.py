@@ -122,13 +122,17 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     """The box focused and the keyboard up, at the foldable's sizes and a
     phone's: the conversation takes the whole visible area, its header one
     row above the box, the box at the visual viewport's foot and the
-    messages in between; no top bar, colours or Home behind it. The
-    keyboard down, the screen's own layout comes back."""
+    messages in between; no top bar, colours or Home behind it, and no
+    line for Today over the box. The keyboard down, the screen's own
+    layout comes back."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
     talk_open(page)
+    peek, tray = page.locator("#today-peek"), width < 760  # under 760px here Today is a tray, and the line opens it
+    expect(peek).to_be_visible(visible=tray)
     keyboard(page, width, kb, resize=resize)
     holds(page, talk_fills, kb)
+    expect(peek).to_be_hidden()
     expect(page.locator("#channel-list")).to_be_hidden()
     expect(page.locator(".h-greet")).to_be_hidden()
     expect(page.locator("#text")).to_be_focused()
@@ -138,6 +142,7 @@ def test_with_the_keyboard_up_the_conversation_takes_all_the_keyboard_leaves(app
     keyboard_down(page, width, height)
     wait_for(lambda: "talk-full" not in page.evaluate("document.body.className"))
     expect(page.locator("#channel-list")).to_be_visible()
+    expect(peek).to_be_visible(visible=tray)
     if width >= 900 or height >= 480:
         expect(page.locator("#chat-sky .h-greet")).to_be_visible()
     expect(page.locator("#messages")).to_be_visible()
@@ -177,7 +182,7 @@ def test_the_project_tag_list_fits_above_the_box_with_its_search_field(app, widt
 def test_a_phone_on_its_side_has_today_beside_chat_and_upright_the_tray(app, width, height):
     """On its side 760px wide and up Today sits beside chat, as on a
     computer; narrower, and turned upright, chat takes the screen and the
-    handle above the composer opens the tray."""
+    line above the composer opens the tray."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, height)
     expect(page.locator("#messages")).to_be_visible()

@@ -702,7 +702,7 @@ def open_today(page):
     if page.evaluate("!docked()"):
         tray = page.locator("#today-tray")
         if not tray.is_visible():
-            page.locator("#today-open").click()
+            page.locator("#today-peek").click()
         expect(tray).to_be_visible()
 
 

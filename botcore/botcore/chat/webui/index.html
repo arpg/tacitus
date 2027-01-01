@@ -30,7 +30,6 @@
     <button type="button" id="all-rooms" class="chip" aria-haspopup="dialog" hidden>Projects</button></div>
   <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" aria-label="Find or ask"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
     <span class="long">Find or ask</span></button>
-  <button type="button" id="today-open" class="btn small" aria-haspopup="dialog" aria-controls="today-tray" aria-expanded="false" hidden>Today</button>
   <span class="light-wrap"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
     <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
   <span id="live" class="live wait" title="Connecting"></span>
@@ -64,8 +63,8 @@
   </section>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <div id="recent" role="group" aria-label="Recent" hidden></div>
-  <button type="button" id="today-peek" aria-haspopup="dialog" aria-controls="today-tray" hidden><span class="grip" aria-hidden="true"></span>
-    <span id="today-peek-text">Today</span><span id="today-peek-count" class="badge" hidden></span></button>
+  <button type="button" id="today-peek" aria-haspopup="dialog" aria-controls="today-tray" aria-expanded="false" hidden><span id="today-peek-count" class="badge" hidden></span>
+    <span id="today-peek-text">Today</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
       <button type="button" id="edit-cancel" class="btn small plain">Cancel</button></div>

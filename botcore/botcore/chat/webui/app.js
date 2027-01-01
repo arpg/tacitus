@@ -1781,7 +1781,7 @@ const todayVisible = () => !S.halted && homeOn() && ($('today-tray').open || doc
 
 function placeToday() {
   const tray = $('today-tray'), pane = $('threads'), install = $('install');
-  $('today-open').hidden = $('today-peek').hidden = docked() || !homeOn();
+  $('today-peek').hidden = docked() || !homeOn();
   if (docked() && pane.parentNode === tray) {
     if (tray.open) tray.close();
     tray.before(pane);
@@ -1797,7 +1797,7 @@ function openToday() {
   const tray = $('today-tray');
   if (docked() || !homeOn() || tray.open) return;
   tray.showModal();
-  $('today-open').setAttribute('aria-expanded', 'true');
+  $('today-peek').setAttribute('aria-expanded', 'true');
   const list = $('thread-list'), focus = S.homeFocus;
   if (S.home) keepField(list, () => renderHome(list));
   if (!focus) list.scrollTop = S.todayScroll || 0;
@@ -1805,11 +1805,11 @@ function openToday() {
   seenHere(HOME).catch(() => {});
 }
 
-// The handle above the composer on a phone: Today and how many items wait. A tap or a pull up opens the tray.
+// The line above the composer on a phone: how many things wait, the number in its badge. A tap or a pull up opens the tray.
 function drawPeek() {
   const n = S.home ? S.home.left.length : 0, c = $('today-peek-count');
-  Object.assign(c, { hidden: !n, textContent: String(n) });
-  $('today-peek').setAttribute('aria-label', n ? `Open Today, ${n} waiting` : 'Open Today');
+  Object.assign(c, { hidden: !n, textContent: n ? String(n) : '' });
+  $('today-peek-text').textContent = n ? `${n === 1 ? 'waits' : 'wait'} on you` : S.home ? 'Nothing waits on you' : 'Today'; // Today: not read yet
 }
 function peekPull() {
   const peek = $('today-peek');
@@ -6534,7 +6534,6 @@ async function init() {
   }, true));
   if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => { S.leaving = ''; if (!S.halted) route(); }); // a stopped app renders nothing
-  $('today-open').addEventListener('click', openToday);
   peekPull();
   $('today-close').addEventListener('click', closeToday);
   $('thread-list').addEventListener('scroll', () => {
@@ -6542,7 +6541,7 @@ async function init() {
   }, { passive: true });
   $('today-tray').addEventListener('close', () => {
     if ($('today-tray').open) return;
-    $('today-open').setAttribute('aria-expanded', 'false');
+    $('today-peek').setAttribute('aria-expanded', 'false');
     if (!S.item) readSoon();
   });
   WIDE.addEventListener('change', () => { placeToday(); shape(); });

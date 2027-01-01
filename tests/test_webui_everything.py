@@ -222,7 +222,7 @@ def test_no_button_of_recent_changes_place_under_a_finger(app):
 
 def test_back_on_the_screen_a_phone_shows_what_changed_while_it_was_away(app):
     """With Today closed and the events missed: Recent has the conversation
-    the owner answered on another device, and the title, Today's handle and
+    the owner answered on another device, and the title, Today's line and
     the project's chip have the new number."""
     from playwright.sync_api import expect
     import webui_stub_server as W
