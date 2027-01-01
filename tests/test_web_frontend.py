@@ -2339,6 +2339,19 @@ def test_done_marks_the_thread_read_and_not_done_does_not(fe):
     assert b.thread_key in unread()
 
 
+def test_a_conversation_done_for_a_day_counts_nothing_until_a_new_message(fe, monkeypatch):
+    # Tacitus's own "done" (the owner read it on the primary), not a Done tap.
+    a = fe.post("main", "a")
+    unread = lambda: fe.store.channel("main")["unread_threads"]  # noqa: E731
+    fe.store.set_thread_state("main", a.thread_key, "done", "rule", "Sent.",
+                              judged_seq=fe.store.message("main", a.id)["seq"])
+    assert unread() == {a.thread_key: 1}, "today's answer still counts"
+    monkeypatch.setattr(wf, "DONE_READ_S", -1)
+    assert unread() == {}
+    fe.post("main", "a2", thread_ts=a.thread_key)
+    assert unread() == {a.thread_key: 1}
+
+
 def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     """The override sends nothing and changes no mail: a chat action, not a
     card button, so a relay-origin device kept off the cards may take it."""

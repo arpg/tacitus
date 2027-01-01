@@ -3400,6 +3400,8 @@ bot's counts (`WebStore.mark_thread_read`, `_counts`).
 - A thread's count is its unread messages; a channel's `unread` is the
   sum over its threads.
 - The owner's message reads its own thread, never the rest of the channel.
+- A conversation that has been done for a day (`DONE_READ_S`), by the
+  owner, a rule or the judge, counts nothing until a new message comes.
 - No GET moves a mark: a list, a thread or a search the app reads is not
   the owner reading.
 - The app marks a thread read with `POST
