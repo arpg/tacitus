@@ -4,7 +4,10 @@ published times (the line is tonight's after sunset), the coordinates that
 leave the machine, the weather kept on disk and how long its line shows, no
 request from a resident process, from a test or for a place nobody gave,
 weather on by default and a saved "off" kept, where the owner is (home, a
-trip, travel mode, the calendar), the line and the place it names only away
+trip, travel mode, the calendar), where he goes today (a flight on the
+calendar in each form, a trip block on the day it starts, with the phone
+still at home), the weather of home and of a destination kept apart, the
+airports table, the line and the place it names only away
 from home, the payload (no picture, no date, no place label, no sun line),
 the settings page and its file, the "Where am I?" route and the CLI.
 Made-up places; the reference times are published ones. Every clock is
@@ -16,7 +19,7 @@ import stat
 import sys
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -102,9 +105,12 @@ def hours(now: float, rows) -> list:
 
 
 def weather(now: float, code: int, t: float, *, wind: float = 8.0, rows=(), age: float = 600,
-            place=HOME) -> dict:
-    return {"key": K.place_key(place["lat"], place["lon"]), "at": now - age, "tried": now - age,
-            "now": {"t": t, "code": code, "wind": wind, "time": now - age}, "hours": hours(now, rows)}
+            place=HOME, beside: dict | None = None) -> dict:
+    """The weather kept for `place`, as sky-weather.json holds it; `beside`: another place's, kept with it."""
+    reading = {"at": now - age, "tried": now - age, "now": {"t": t, "code": code, "wind": wind, "time": now - age},
+               "hours": hours(now, rows)}
+    return {"tried": now - age, "places": {**(beside or {}).get("places", {}),
+                                           K.place_key(place["lat"], place["lon"]): reading}}
 
 
 def state(mode="weather", w=None, *, place=HOME, trip=None, temp="F") -> dict:
@@ -247,7 +253,8 @@ def test_one_request_per_place_each_half_hour_and_the_answer_is_kept(private):
     assert K.refresh(40.0149, -105.2705, now=t, provider=fake, wall=lambda: t, background=False,
                      on_new=lambda: news.append(1))
     kept = json.loads((private / K.CACHE_FILE).read_text())
-    assert kept["key"] == "40.0,-105.3" and kept["at"] == t and kept["now"]["code"] == 0
+    assert list(kept["places"]) == ["40.0,-105.3"] and kept["tried"] == t
+    assert kept["places"]["40.0,-105.3"]["at"] == t and kept["places"]["40.0,-105.3"]["now"]["code"] == 0
     assert stat.S_IMODE((private / K.CACHE_FILE).stat().st_mode) == 0o600
     assert fake.asked == [(40.0, -105.3)] and news == [1]
     assert not K.refresh(40.0149, -105.2705, now=t + 120, provider=fake, background=False)
@@ -456,6 +463,195 @@ def test_with_no_place_and_no_known_zone_there_is_nothing_to_show():
     src.sky = state(place=None)
     assert K.where(src, {"kind": "normal"}, src.sky) is None
     assert K.tile(src, {"kind": "normal"}) == {"line": "", "ask": ""}
+
+
+# ── where he goes today ──────────────────────────────────────────────
+
+FLY = datetime(2026, 3, 24, 8, 0, tzinfo=DENVER).timestamp()    # the morning of a flight, the phone still at home
+ZURICH = dict(zip(("lat", "lon"), K.zones()["Europe/Zurich"][:2]))
+SNOW = [(3, 2)] * 6 + [(73, 0)] * 9    # dry until 3 pm on the clock he reads, then snow to midnight
+FAIR = [(0, 13)] * 15
+PHONE = "phone0123456789a"
+TRIP = {"kind": "travel", "until": "", "why": "calendar"}
+
+
+def flight(title: str, hour: int, spot: str = "", day: int = 0) -> dict:
+    """A timed event as a calendar holds a flight: its title, where it leaves from, two hours long."""
+    start = datetime(2026, 3, 24 + day, hour, 0, tzinfo=DENVER).timestamp()
+    return {**F.event(title, start, start + 2 * 3600), "location": {"displayName": spot}}
+
+
+def phone_at(st: dict, now: float, pos=(40.0, -105.3), tz="America/Denver") -> dict:
+    """`st` with the phone's newest report: at home unless `pos` says elsewhere."""
+    st["devices"] = {PHONE: {"tz": tz, "seen": now - 600, "pos": list(pos), "pos_at": now - 600, "pos_tz": tz}}
+    return st
+
+
+def two_places(now: float = FLY) -> dict:
+    """The weather kept for home (fair) and for Zurich (snow from 3 pm), apart."""
+    return weather(now, 0, 4.0, rows=SNOW, place=ZURICH, beside=weather(now, 0, 12.0, rows=FAIR))
+
+
+def test_on_the_day_of_a_flight_the_line_is_the_destinations_while_the_phone_is_at_home():
+    st = phone_at(state(w=two_places()), FLY)
+    assert tile(FLY, st) == {"line": "Dry today, high 55°", "ask": ""}  # no flight: home's, with no name
+    day = {"todays_events": [flight("Flight to Zurich (LX 39)", 17, "Denver DEN")]}  # as a calendar writes a booking
+    assert tile(FLY, st, briefing=day) == {"line": "Zurich: snow from 3 pm", "ask": ""}  # one line, the destination's
+    src = F.sources()
+    src.now, src.sky, src.briefing = FLY, st, {**src.briefing, **day}
+    assert H.build(src)["forecast"] == {"line": "Zurich: snow from 3 pm", "ask": ""}  # as Home's payload carries it
+    got = place(FLY, st, briefing=day)
+    assert (got["label"], got["exact"], got["ask"], got.get("home")) == ("Zurich", True, False, None)
+    assert line(FLY, state(w=two_places()), briefing=day) == "Zurich: snow from 3 pm"  # no phone's place at all: the same
+    plain("Zurich: snow from 3 pm")
+    # after landing the phone's own place takes over, as on any trip
+    landed = phone_at(state(w=two_places()), FLY + 12 * 3600, pos=(47.4, 8.6), tz="Europe/Zurich")
+    there = place(FLY + 12 * 3600, landed, briefing=day, device_zone="Europe/Zurich")
+    assert (there["label"], there["lat"], there["lon"]) == ("near Zurich", 47.4, 8.6)
+    # a flight tomorrow leaves today's line at home; a briefing a day old still knows the flight's own day
+    later = {"tomorrows_events": [flight("Flight to Zurich (LX 39)", 9, "Denver DEN", day=1)]}
+    assert line(FLY, st, briefing=later) == "Dry today, high 55°"
+    next_day = FLY + 86400
+    st = phone_at(state(w=two_places(next_day)), next_day)
+    assert line(next_day, st, briefing=later) == "Zurich: snow from 3 pm"
+    for skipped in ({"isCancelled": True}, {"responseStatus": {"response": "declined"}}):
+        off = {"todays_events": [{**flight("Flight to Zurich (LX 39)", 17), **skipped}]}
+        assert place(FLY, st, briefing=off)["home"]
+
+
+@pytest.mark.parametrize("title, spot, name, at", [
+    ("Flight to Zurich (LX 39)", "Denver DEN", "Zurich", "Europe/Zurich"),   # a calendar's own event from a booking
+    ("Flight to Zurich", "", "Zurich", "Europe/Zurich"),                     # typed by hand
+    ("Flight to Zurich - LX 39", "", "Zurich", "Europe/Zurich"),
+    ("Flight to San Francisco (UA 234)", "", "San Francisco", "SFO"),        # a town a large airport serves
+    ("Flight to Washington, DC (UA 5)", "", "Washington", "DCA"),
+    ("Flight to ZRH", "", "ZRH", "ZRH"),                                     # a code in place of the city
+    ("UA 234 to Boston", "Denver International Airport", "Boston", "BOS"),   # the location is an airport
+    ("LX 39 to Zurich", "Terminal 1 (DEN)", "Zurich", "Europe/Zurich"),      # the location holds an airport's code
+    ("DEN \u2192 ZRH", "", "ZRH", "ZRH"),                                    # two codes and an arrow
+    ("DEN -> ZRH", "", "ZRH", "ZRH"),
+    ("UA 123 DEN-ZRH", "", "ZRH", "ZRH"),                                    # a dash beside the flight's number
+    ("DEN to ZRH", "Denver International Airport (DEN)", "ZRH", "ZRH"),      # "to" between them, at an airport
+])
+def test_each_form_of_a_flight_on_the_calendar_names_its_destination(title, spot, name, at):
+    want = K.zones()[at][:2] if "/" in at else K.airports()[0][at]
+    assert K.flight_to(flight(title, 17, spot)) == (*want, name)
+    st = state()
+    got = place(FLY, st, briefing={"todays_events": [flight(title, 17, spot)]})
+    assert (got["label"], got["lat"], got["lon"], got["exact"]) == (name, *want, True)
+
+
+@pytest.mark.parametrize("title, spot", [
+    ("Book a flight to Zurich", ""),                            # a thing to do, not a flight
+    ("Drive Sam to the airport", "Denver International Airport"),
+    ("Seminar: the path to Zurich", "Room 4"),
+    ("Flight to Smallville (ZZ 1)", ""),                        # a town no table here knows
+    ("Flight to Portland (AS 12)", ""),                         # two cities far apart share the name: not guessed
+    ("FAQ - DEN", ""),                                          # one code is no flight
+    ("MAR-JUL budget", ""),                                     # two months that are also two airports' codes
+    ("MST to MDT", ""),
+    ("Lunch", "Denver DEN"),                                    # at an airport, going nowhere
+    ("Walk to Boston Common", "BUS station"),                   # a code's letters inside a location are no airport
+])
+def test_what_is_no_flight_or_cannot_be_placed_leaves_the_line_at_home(title, spot):
+    assert K.flight_to(flight(title, 17, spot)) is None
+    st = phone_at(state(w=two_places()), FLY)
+    day = {"todays_events": [flight(title, 17, spot)]}
+    assert place(FLY, st, briefing=day)["home"]
+    assert tile(FLY, st, briefing=day) == {"line": "Dry today, high 55°", "ask": ""}
+
+
+def test_a_day_trip_holds_its_place_until_the_flight_home_leaves_and_a_flight_home_is_no_destination():
+    chicago = dict(zip(("lat", "lon"), K.zones()["America/Chicago"][:2]))
+    w = weather(FLY, 61, 6.0, rows=[(61, 6)] * 15, place=chicago, beside=weather(FLY, 0, 12.0, rows=FAIR))
+    day = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("Flight to Denver (UA 2)", 18)]}
+    st = phone_at(state(w=w), FLY)
+    assert line(FLY, st, briefing=day) == "Chicago: rain all day"  # the flight home has not left: the day's place
+    evening = datetime(2026, 3, 24, 18, 30, tzinfo=DENVER).timestamp()
+    assert place(evening, phone_at(state(), evening), briefing=day)["home"]  # it has left: no destination
+    back = {"todays_events": [flight("Flight to Denver (UA 2)", 18)]}  # Denver is nearer home than the trip distance
+    assert place(FLY, phone_at(state(), FLY), briefing=back)["home"]
+    away = place(FLY, state(), {"kind": "travel", "until": "", "why": "time zone"}, briefing=back,
+                 device_zone="Europe/Lisbon")
+    assert away["label"] == "near Lisbon" and away["ask"]  # still away that morning: as on any day of the trip
+    connection = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("ORD \u2192 ZRH", 15)]}
+    assert place(FLY, st, briefing=connection)["label"] == "ZRH"  # the day's last flight
+
+
+def test_a_trip_block_turns_the_line_to_its_place_on_the_day_it_starts_and_not_the_day_before():
+    first = datetime.fromtimestamp(FLY, DENVER).date()
+    block = {**F.all_day("Conference trip", first, 3), "location": {"displayName": "Boston"}}
+    boston = dict(zip(("lat", "lon"), K.airports()[0]["BOS"]))
+    w = weather(FLY, 61, 6.0, rows=[(61, 6)] * 15, place=boston, beside=weather(FLY, 0, 12.0, rows=FAIR))
+    st = phone_at(state(w=w), FLY)
+    day = {"todays_events": [block]}
+    assert line(FLY, st, TRIP, briefing=day) == "Boston: rain all day"  # the phone at home does not keep the line home
+    second = FLY + 86400
+    assert place(second, phone_at(state(), second), TRIP, briefing=day)["home"]  # a later day, the phone at home: home
+    assert place(second, state(), TRIP, briefing=day)["label"] == "Boston"  # with no place from the phone: the trip's
+    ahead = {**F.all_day("Conference trip", first + timedelta(days=1), 3), "location": {"displayName": "Boston"}}
+    tomorrow = {"tomorrows_events": [ahead]}
+    assert tile(FLY, st, briefing=tomorrow) == {"line": "Dry today, high 55°", "ask": ""}  # the day before: home's
+    st = phone_at(state(w=weather(second, 61, 6.0, rows=[(61, 6)] * 15, place=boston)), second)
+    assert line(second, st, TRIP, briefing=tomorrow) == "Boston: rain all day"  # on the day, from a briefing a day old
+    near = {**block, "location": {"displayName": "Denver"}}
+    assert place(FLY, phone_at(state(), FLY), TRIP, briefing={"todays_events": [near]})["home"]  # a block at home: no destination
+
+
+def test_the_weather_of_home_and_of_the_destination_are_kept_apart(private):
+    fake = Fake(answer={"now": {"t": 3.0, "code": 0, "wind": 4.0, "time": FLY}, "hours": []})
+    kw = {"provider": fake, "background": False}
+    assert K.refresh(HOME["lat"], HOME["lon"], now=FLY, wall=lambda: FLY, **kw)
+    there = FLY + K.MIN_GAP_S
+    assert K.refresh(ZURICH["lat"], ZURICH["lon"], now=there, wall=lambda: there, **kw)
+    cache = json.loads((private / K.CACHE_FILE).read_text())
+    home_key, zurich_key = K.place_key(HOME["lat"], HOME["lon"]), K.place_key(ZURICH["lat"], ZURICH["lon"])
+    assert set(cache["places"]) == {home_key, zurich_key}  # the second answer did not take the first one's place
+    assert cache["places"][home_key]["at"] == FLY and cache["places"][zurich_key]["at"] == there
+    assert not K.refresh(HOME["lat"], HOME["lon"], now=there + K.MIN_GAP_S, **kw)  # home's is young: not asked again
+    assert not K.refresh(ZURICH["lat"], ZURICH["lon"], now=there + K.REFRESH_S - 1, **kw)
+    assert len(fake.asked) == 2
+    st = phone_at({**state(), "weather": cache}, there)
+    day = {"todays_events": [flight("Flight to Zurich (LX 39)", 17)]}
+    assert line(there, st) == "Dry today, high 37°"  # each place reads its own answer
+    assert line(there, st, briefing=day) == "Zurich: dry today, high 37°"
+    for n in range(K.CACHE_PLACES):  # more places than are kept: the ones tried longest ago go
+        later = there + K.REFRESH_S * (n + 1)
+        assert K.refresh(10.0 + n, 20.0, now=later, wall=lambda: later, **kw)
+    kept = json.loads((private / K.CACHE_FILE).read_text())["places"]
+    assert len(kept) == K.CACHE_PLACES and home_key not in kept and zurich_key not in kept
+    K._write_json(K.CACHE_FILE, {"key": home_key, "at": FLY, "tried": FLY, "now": {"t": 3.0, "code": 0}, "hours": []})
+    assert K.kept(json.loads((private / K.CACHE_FILE).read_text())) == {}  # a file of the one-place shape holds none
+
+
+def test_the_destination_is_asked_for_rounded_and_nothing_is_asked_for_a_place_nobody_could_name(monkeypatch, private):
+    asked = []
+    monkeypatch.setattr(K, "refresh", lambda lat, lon, **kw: asked.append(K.rounded(lat, lon)) or True)
+    K.save({"place": {"name": "Pine Hollow", "lat": "40.0149", "lon": "-105.2705"}})
+    K.note_place(PHONE, 40.0, -105.3, "America/Denver", now=FLY - 600)
+    home, zurich = K.rounded(HOME["lat"], HOME["lon"]), K.rounded(ZURICH["lat"], ZURICH["lon"])
+    unknown = {"todays_events": [flight("Flight to Smallville (ZZ 1)", 17)]}
+    K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=unknown))
+    assert asked == [home]  # a destination no table knows: the line stays home's, and only home is asked for
+    known = {"todays_events": [flight("Flight to Zurich (LX 39)", 17, "Denver DEN")]}
+    K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=known))
+    assert asked == [home, zurich]  # the destination, to one decimal, and one place a read
+    K.save({"weather": False})
+    assert K.read(src_at(FLY, {}, device_zone="America/Denver", briefing=known))["sky"] == "off"
+    assert asked == [home, zurich]  # weather off: nothing at all, flight or no flight
+    assert K.tile(src_at(FLY, state("off", w=two_places()), briefing=known), {"kind": "normal"}) is None
+
+
+def test_the_airports_table_is_the_large_airports_with_its_source_named():
+    codes, towns = K.airports()
+    assert len(codes) > 1000 and all(len(c) == 3 and c.isupper() for c in codes)
+    assert all(-90 <= lat <= 90 and -180 <= lon <= 180 for lat, lon in codes.values())
+    assert towns["san francisco"] == codes["SFO"] and towns["raleigh"] == towns["durham"] == codes["RDU"]
+    assert "portland" not in towns and "santiago" not in towns  # a name two far cities share is never guessed
+    head = K.AIRPORTS_FILE.read_text(encoding="utf-8").splitlines()[1]
+    assert "OurAirports" in head and "public domain" in head
+    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    assert "sky_airports.tsv" in readme and "OurAirports" in readme
 
 
 # ── the line ─────────────────────────────────────────────────────────

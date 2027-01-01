@@ -1194,7 +1194,9 @@ process writes the same records to the owner-private `outbound-owner.jsonl`
 instead. The bot's weather read for the forecast line at the top of Today
 (`sky.py`) is an owner process and logs there. Weather is on by default: an
 install that knows an exact place (a home place the owner saved, a place his
-phone sent with his permission, a "Where am I?" place, or a calendar place)
+phone sent with his permission, a "Where am I?" place, or a calendar place:
+a trip block's, or on the day he flies the place his flight goes to, so the
+rounded place of his destination is sent too)
 asks Open-Meteo for the forecast at that place, one GET to
 `api.open-meteo.com` with the place rounded to 0.1 degree (about 11 km), at
 most every 30 minutes and only while a device reads Home or one looked in

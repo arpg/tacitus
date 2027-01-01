@@ -405,4 +405,9 @@ McVicar, N. Vergopolan, A. Berg and E.F. Wood, *Present and future
 Köppen-Geiger climate classification maps at 1-km resolution*, Scientific
 Data 5, 180214 (2018), under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Tacitus keeps
-only its 0.5 degree present-day map, reduced to desert and steppe.
+only its 0.5 degree present-day map, reduced to desert and steppe. The
+airports table (`preprocessor/sky_airports.tsv`, built by
+`scripts/sky_airports.py`) is made from
+[OurAirports](https://ourairports.com/data/) (public domain): the large
+airports with scheduled flights, each with its code, its place and its
+town.

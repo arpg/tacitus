@@ -37,9 +37,12 @@ ALLOWED_PREFIXES = (
     "AUTHORS",                   # the authors, named under the release agreement
 )
 # Paths (or path prefixes) that may name the institution and its zone but
-# never the first user: test fixtures use the example institution's values.
+# never the first user: test fixtures use the example institution's values,
+# and the airports table (scripts/sky_airports.py, the world's large airports
+# from a public list) has one row whose town carries the state's name.
 INSTITUTION_ONLY_PREFIXES = (
     "tests/",
+    "preprocessor/sky_airports.tsv",
 )
 # A line carrying this marker names the legacy launchd prefix that macOS
 # installs deployed before the rename keep (preprocessor/launchd_labels.py).
@@ -175,6 +178,8 @@ def test_the_line_rules():
     assert _line_allowed("tests/test_x.py", 'ZoneInfo("America/Denver")')
     assert _line_allowed("tests/test_x.py", '"you@colorado.edu"')
     assert not _line_allowed("tests/test_x.py", '"Heckman"')
+    assert _line_allowed("preprocessor/sky_airports.tsv", "COS\t38.81\t-104.70\tColorado Springs")
+    assert not _line_allowed("preprocessor/sky_airports.tsv", "XXX\t1.00\t2.00\tHeckman")
     assert not _line_allowed("docs/x.md", "CU Boulder OIT provisions")
     assert not _line_allowed("docs/x.md", "the cu-boulder plugin")
     assert _line_allowed("docs/x.md", "a CU sender")

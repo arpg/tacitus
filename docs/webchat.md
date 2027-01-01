@@ -1544,7 +1544,9 @@ never reach Home.
 
 One line at the very top of Today says the forecast for the rest of the
 day, or of the night after sunset, where the owner is: "Rain from 3 pm",
-"Rain 3 to 5 pm", "Dry today, high 44°", "Clear tonight, 19°". It is the
+"Rain 3 to 5 pm", "Dry today, high 44°", "Clear tonight, 19°". On the day
+he flies it is the forecast where he flies to, named: "Zurich: snow from
+3 pm" (Where he goes today, below). One line, never two. It is the
 one fact about the day that Today carries. Nothing stands above the
 conversation: no picture of the sky, no date, no place label, no
 temperature beside the line, no time of the reading and no sunrise or
@@ -1574,9 +1576,11 @@ on a trip with no place, else empty. The first match wins:
   solar formulas); they are never shown.
 - The place stands before the line only when the forecast is not for the
   owner's home: "Near Lisbon: rain from 3 pm", "Seaport: rain from 3 pm",
-  "Here: rain from 3 pm" where no city is near. At home the line names no
-  place.
-- The line shows while the reading kept is for that place and under three
+  "Here: rain from 3 pm" where no city is near, and "Zurich: snow from
+  3 pm" or "ZRH: snow from 3 pm" for a destination, as the calendar names
+  it. At home the line names no place. Every hour the line says is on the
+  clock the owner reads (the zone he is in), a destination's too.
+- The line shows while the reading kept for that place is under three
   hours old. After that nothing shows, until a new reading comes.
 - The weather (WMO codes, mapped to what falls in one table, `sky.WMO`)
   comes from a provider behind a small interface (`sky.PROVIDERS`;
@@ -1586,9 +1590,12 @@ on a trip with no place, else empty. The first match wins:
 - **What leaves the machine.** Weather is on by default, and a request
   goes out only for a place the owner, his phone or his calendar gave: a
   saved home place, a place his phone sent with his permission (Follow
-  where I am), a "Where am I?" place, or a calendar place. An install that
+  where I am), a "Where am I?" place, or a calendar place (a trip block's,
+  or the place today's flight goes to, so on the day he flies the rounded
+  place of his destination is sent too). An install that
   never gave a place asks nothing; the city of a time zone alone is never
-  asked for. The request is one HTTPS GET to `api.open-meteo.com` with the
+  asked for, and neither is a destination that no table here knows. One
+  read asks for one place, the one the line is for. The request is one HTTPS GET to `api.open-meteo.com` with the
   latitude and longitude rounded to one decimal (about 11 km) and the
   names of the fields asked for; the machine's internet address is seen as
   by any website. No name, no time zone and no unit leave it (it asks in
@@ -1596,8 +1603,12 @@ on a trip with no place, else empty. The first match wins:
   failed one included, at least a minute apart whatever the place, one at
   a time, and only while a device reads Home or one looked in the last two
   hours. Each request is in the owner-private outbound log
-  (`outbound-owner.jsonl`). The answer is kept in the owner-private
-  `sky-weather.json`. Turning Weather off in Settings stops every request.
+  (`outbound-owner.jsonl`). The answers are kept in the owner-private
+  `sky-weather.json`, each place's apart (`{"tried", "places": {"40.0,-105.3":
+  {"tried", "at", "now", "hours"}}}`, the four places last tried): home's
+  and a destination's stand side by side, so the line goes from one to
+  the other and back with no new request while each is under 30 minutes
+  old. Turning Weather off in Settings stops every request.
 
 **Where he is**, never guessed from mail (`sky.where`): at home, the home
 place he saved, else the principal city of the home time zone (from
@@ -1605,15 +1616,63 @@ tzdata's `zone.tab`; no forecast is asked for it). While Home's mode is
 travel or vacation: the place "Where am I?" set on this trip (in the same
 time zone, younger than `home.sky.trip_days` days, 14 by default; it is
 not used once he is home); else today's trip block on the calendar when
-its location has coordinates, or a city tzdata names (the address's city,
-else the first words of a location typed by hand: "Zurich", "Tokyo,
-Japan"); else, in another
+its location has coordinates, or a city a table here knows (the address's
+city, else the first words of a location typed by hand: "Zurich", "Tokyo,
+Japan", "Boston"; the tables are under Where he goes today); else, in another
 time zone (the device's, or travel mode's), that zone's city, with no
 forecast. The line's place then holds a button: "No forecast for this trip
 yet. Where am I?" reads this device's location on that tap alone (the
 browser's own permission prompt) and sends it to the owner's own Tacitus
 (`POST /api/home/here`, `Home.here`, a chat action like a reaction, so a
 phone on the relay can send it), which keeps it for this trip.
+
+**Where he goes today** (`sky.destination`), from the calendar alone and
+never from mail. On the day of a flight the line is the destination's,
+even while his phone is still at home; once the phone sends a place
+farther than `home.sky.trip_km` from home, that place stands, as on any
+trip. Two sources, read from today's and tomorrow's events in the
+briefing, each by its own start day (the cancelled and the declined are
+left out):
+
+- **A flight** (`sky.flight_to`): a timed event of today that is a
+  flight, in one of these forms. Its title starts with "Flight" and says
+  where it goes after "to": "Flight to Zurich (LX 39)", as a calendar
+  writes one from a booking, or "Flight to ZRH". Or its location is an
+  airport (the word "airport", or a large airport's code in brackets or
+  at its end: "Terminal 1 (DEN)", "Denver DEN") and its title says where
+  it goes after "to": "UA 234 to Boston"; the location of a flight is
+  where it leaves from, so it never names the destination. Or its title
+  holds two large airports' codes with an arrow between them ("DEN →
+  ZRH", "DEN -> ZRH"); it goes to the second. A dash, ">" or "to" counts
+  as the arrow only beside a flight's number ("UA 123 DEN-ZRH"), the
+  word "Flight" or an airport, since two months can look the same
+  ("MAR-JUL"). With several flights in the day the
+  last one names the destination, so a connection gives where he ends
+  the day; a flight home that has not left yet does not count, so a day
+  trip keeps its place until he flies back, and after the flight home
+  has left the day has no destination.
+- **A trip block that starts today**: the all-day block of Where he is,
+  with its place. On its first day it stands even while the phone is at
+  home; on its later days a phone at home means home. A block that starts
+  tomorrow changes nothing today: the line stays home's and turns to the
+  block's place on the day.
+
+A destination is placed with what Tacitus ships, and nothing is looked
+up anywhere: an event's own coordinates (a block); a city tzdata names a
+zone after; a town a large airport serves or a large airport's code,
+from the airports table (`preprocessor/sky_airports.tsv`, built by
+`scripts/sky_airports.py` from OurAirports, public domain: each large
+airport with scheduled flights, its code, its place to two decimals and
+its town, 1,149 rows). Names compare without accents or capitals. A town
+name that two airports farther than 100 km apart share ("Portland") is
+in no table, and a regional airport's town is in none either: such a
+destination, like any the tables do not know, is no destination, so the
+line stays where it was (home's, on the morning of the flight) and
+nothing is asked of the weather service for it. A destination nearer
+home than `home.sky.trip_km` is home and is not named. The line is for
+the rest of today at the destination; the evening before a morning
+flight still shows tonight at home, and on an overnight flight the line
+is the destination's day before he lands.
 
 **Follow where I am** (on by default; Settings, Home, Weather) keeps the
 forecast where the owner's phone is, not where the machine running Tacitus
@@ -1644,7 +1703,9 @@ Where the forecast is for (`sky.where`): the place "Where am I?" set on
 this trip wins while it holds, until a place his phone sends after it
 is within `home.sky.trip_km` (80 km by default) of home; else the newest
 place younger than the follow hours, from any device, is a trip's place
-when it is farther than that from home, and home when it is nearer
+when it is farther than that from home; else where he goes today (above),
+ahead of a phone that is still at home; else home when the phone's place
+is nearer than that
 (with no home place set, home is only the zone's city, so the forecast is
 then for the device's own place, with no name before it; and on a day
 that is no trip that place is home however far from the zone's city it

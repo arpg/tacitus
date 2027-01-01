@@ -4,7 +4,8 @@
 One line for the rest of the day or the night, from an hourly forecast:
 "Rain from 3 pm", "Rain 3 to 5 pm", "Dry today, high 44°", "Clear tonight,
 19°"; with the place before it only when the forecast is not for home
-("Near Lisbon: rain from 3 pm"). Home's payload carries it ready to show
+("Near Lisbon: rain from 3 pm"), and on the day he flies, for where he
+flies to ("Zurich: snow from 3 pm"). Home's payload carries it ready to show
 (`forecast`, tile()). No picture, no date, no place beside it and no sun time.
 No model is asked anywhere here.
 
@@ -21,6 +22,10 @@ this CLI; only an owner process writes it):
           "name", "at"}
 
 Where he is (where()), never guessed from mail:
+  where he goes today (destination()), from the calendar alone, while his
+  phone is not yet away from home: the place today's flight goes to (a timed
+  event that is a flight, flight_to()), else the place of a trip block that
+  starts today; a place the tables here do not know is no destination;
   away (Home's mode is travel or vacation): the trip's place while its
   time zone is the one he is in and it is younger than the
   `home.sky.trip_days` setting; else the place of today's trip block on the
@@ -42,15 +47,17 @@ free, no key, worldwide, WMO weather codes) is asked by an owner process
 only (the bot, through read()), never by the resident, the browser or a
 test, and only for a place he, his phone or his calendar gave (a saved home
 place, a place his phone sent with his permission, a "Where am I?" place,
-a calendar place): an install that never gave a place asks nothing. What
+a calendar place, today's destination among them): an install that never
+gave a place asks nothing. What
 leaves the machine, in one HTTPS GET to api.open-meteo.com: the latitude
 and longitude rounded to one decimal (about 11 km), the names of the fields
 asked for, and the machine's own internet address. No name, no time zone,
 no unit. At most one request every REFRESH_S, a failed one included (no
 retry storm), at least MIN_GAP_S apart whatever the place, and only while a
-device reads Home or one looked in the last LOOK_S. The answer is kept in
-the owner-private `sky-weather.json`; the line shows while it is younger
-than STALE_S, and after that nothing shows. Each request is logged in the
+device reads Home or one looked in the last LOOK_S. The answers are kept in
+the owner-private `sky-weather.json`, each place's apart (the CACHE_PLACES
+newest: home, a destination, where the phone is); the line shows while its
+place's answer is younger than STALE_S, and after that nothing shows. Each request is logged in the
 owner-private outbound log (outbound_log.note_owner).
 
 CLI (run as the owner; nothing here reaches the network):
@@ -72,6 +79,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import zlib
@@ -93,6 +101,8 @@ MODES = ("off", "weather")
 DEFAULT_MODE = "weather"
 # The zone table shipped with Tacitus (scripts/sky_places.py): each time zone's principal place.
 PLACES_FILE = Path(__file__).with_name("sky_places.bin")
+# The airports table shipped with Tacitus (scripts/sky_airports.py): the large airports, for a flight's destination.
+AIRPORTS_FILE = Path(__file__).with_name("sky_airports.tsv")
 TEMPS = ("F", "C")
 WINDS = ("mph", "kmh")
 # Where Fahrenheit and miles per hour are the everyday units (by zone.tab's country).
@@ -101,6 +111,7 @@ MPH = frozenset({"US", "PR", "GU", "VI", "AS", "MP", "UM", "GB", "IM", "JE", "GG
 
 STATE_FILE = "sky.json"
 CACHE_FILE = "sky-weather.json"
+CACHE_PLACES = 4            # the places whose weather is kept apart: home, a destination, where the phone is
 ROUND = 1                   # decimals of a coordinate that leave the machine (0.1 degree, about 11 km)
 REFRESH_S = 30 * 60         # one request per place at most this often, a failed one included
 MIN_GAP_S = 60              # between any two requests, a new place included
@@ -409,16 +420,30 @@ def _write_json(name: str, data: dict) -> None:
     _ot.write_owner_file(_path(name), json.dumps(data, sort_keys=True) + "\n", mode=0o600)
 
 
+def kept(cache: Any) -> dict:
+    """The weather kept, by place: {key: {"tried", "at", "now", "hours"}}
+    (`at`, `now` and `hours` once an answer came). A file of another shape
+    (one a version before this wrote, which held one place) holds none."""
+    places = cache.get("places") if isinstance(cache, dict) else None
+    return {k: v for k, v in (places.items() if isinstance(places, dict) else ()) if isinstance(v, dict)}
+
+
 def due(cache: dict, key: str, now: float) -> bool:
     """Whether the weather for `key` may be asked for now: no request in
     the last MIN_GAP_S, none for this place in the last REFRESH_S (a
     failed one counts), and no answer for it younger than REFRESH_S."""
-    tried = _num(cache.get("tried")) or 0
-    if now - tried < MIN_GAP_S:
+    if now - (_num(cache.get("tried")) or 0) < MIN_GAP_S:
         return False
-    if cache.get("tried_key") == key and now - tried < REFRESH_S:
-        return False
-    return not (cache.get("key") == key and now - (_num(cache.get("at")) or 0) < REFRESH_S)
+    place = kept(cache).get(key) or {}
+    return now - max(_num(place.get("tried")) or 0, _num(place.get("at")) or 0) >= REFRESH_S
+
+
+def _keep(cache: dict, key: str, now: float, reading: dict) -> dict:
+    """`cache` with this try for `key`, and its `reading` when one came:
+    the other places stay as they are, the CACHE_PLACES last tried."""
+    places = {**kept(cache), key: {**(kept(cache).get(key) or {}), "tried": now, **reading}}
+    last = sorted(places, key=lambda k: _num(places[k].get("tried")) or 0, reverse=True)[:CACHE_PLACES]
+    return {"tried": now, "places": {k: places[k] for k in last}}
 
 
 _LOCK = threading.Lock()
@@ -442,7 +467,7 @@ def refresh(lat: float, lon: float, *, now: float, on_new: Callable[[], None] | 
         if not due(cache, key, now):
             return False
         try:
-            _write_json(CACHE_FILE, {**cache, "tried": now, "tried_key": key})
+            _write_json(CACHE_FILE, _keep(cache, key, now, {}))
         except (OSError, _ot.OwnerTrustError) as e:
             log.warning("sky: the weather was not asked for: %s is not writable: %s", CACHE_FILE, e)
             return False
@@ -451,7 +476,7 @@ def refresh(lat: float, lon: float, *, now: float, on_new: Callable[[], None] | 
     def run() -> None:
         try:
             got = (provider or PROVIDERS[PROVIDER]).get(*rounded(lat, lon))
-            _write_json(CACHE_FILE, {"key": key, "at": wall(), "tried": now, "tried_key": key, **got})
+            _write_json(CACHE_FILE, _keep(cache, key, now, {"at": wall(), **got}))
             if on_new is not None:
                 on_new()
         except Exception as e:
@@ -812,19 +837,82 @@ def _travel_block(e: dict) -> bool:
     return any(re.search(rf"\b{re.escape(w)}\b", words) for w in _home_screen().TRAVEL_WORDS)
 
 
-def calendar_place(src) -> dict | None:
+def _fold(text: Any) -> str:
+    """A place's name as two spellings of it compare: no accents, no capitals, no full stops."""
+    plain = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return " ".join(plain.lower().replace(".", "").split())
+
+
+@functools.lru_cache(maxsize=1)
+def airports() -> tuple[dict, dict]:
+    """({code: (lat, lon)}, {town: (lat, lon)}) from the airports table
+    shipped with Tacitus (AIRPORTS_FILE, scripts/sky_airports.py: the large
+    airports of OurAirports, public domain). A town is each name its row
+    gives ("Raleigh/Durham" is two), folded (_fold); a name that airports
+    farther than NEAR_KM apart share is left out, so a city that is two
+    cities is never guessed. Both empty when the file is not there."""
+    codes: dict = {}
+    towns: dict = {}
+    shared = set()
+    try:
+        lines = AIRPORTS_FILE.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        log.warning("sky: the airports table was not read: %s", e)
+        return {}, {}
+    for line in lines:
+        parts = line.split("\t")
+        try:
+            at = (float(parts[1]), float(parts[2]))
+        except (IndexError, ValueError):
+            continue
+        codes[parts[0]] = at
+        for name in (_fold(n) for n in re.split(r"[/(),]", parts[-1])):
+            if len(name) < 3:
+                continue
+            if _km(*towns.setdefault(name, at), *at) > NEAR_KM:
+                shared.add(name)
+    return codes, {k: v for k, v in towns.items() if k not in shared}
+
+
+def _named(name: str) -> tuple[float, float] | None:
+    """The point of a city by its name alone: a city tzdata names a zone
+    after, else a town a large airport serves. Nothing is looked up
+    anywhere: a name neither table holds has no point."""
+    want = _fold(name)
+    hit = next((z for z in zones() if _fold(city(z)) == want), "") if want else ""
+    return zones()[hit][:2] if hit else airports()[1].get(want)
+
+
+def _placed(lat: float, lon: float, name: str, src) -> dict:
+    return {"lat": lat, "lon": lon, "tz": here_zone(src, src.zone.key), "label": _label(name), "exact": True,
+            "ask": False}
+
+
+def _events(src) -> list[dict]:
+    """Today's and tomorrow's events as the briefing holds them (Home's own
+    list keeps no location), without the cancelled and the declined. The
+    briefing's split into the two days is not trusted, as in Home: each
+    event's own start says its day."""
+    b = src.briefing or {}
+    return [e for key in ("todays_events", "tomorrows_events") for e in b.get(key) or []
+            if isinstance(e, dict) and not e.get("isCancelled")
+            and str((e.get("responseStatus") or {}).get("response") or "").lower() != "declined"]
+
+
+def calendar_place(src, first_day: bool = False) -> dict | None:
     """The place of today's trip block on the calendar (an all-day event
     whose title says travel, as Home's mode reads it): its location's
     coordinates, or its city (the address's, else the first words of a
-    typed location) when tzdata names a zone after it. None otherwise;
-    nothing is looked up anywhere."""
+    typed location) when a table here knows it (_named). `first_day`: only
+    a block that starts today. None otherwise, and for a block that starts
+    tomorrow; nothing is looked up anywhere."""
     today = datetime.fromtimestamp(src.now, src.zone).date().isoformat()
-    for e in (src.briefing or {}).get("todays_events") or []:
-        if not isinstance(e, dict) or not e.get("isAllDay") or e.get("isCancelled") or not _travel_block(e):
+    for e in _events(src):
+        if not e.get("isAllDay") or not _travel_block(e):
             continue
         first = str((e.get("start") or {}).get("dateTime") or "")[:10]
         end = str((e.get("end") or {}).get("dateTime") or "")[:10]
-        if not (first <= today < (end or first + "~")):
+        if not (first <= today < (end or first + "~")) or (first_day and first != today):
             continue
         loc = e.get("location") if isinstance(e.get("location"), dict) else {}
         addr = loc.get("address") if isinstance(loc.get("address"), dict) else {}
@@ -832,15 +920,81 @@ def calendar_place(src) -> dict | None:
         co = loc.get("coordinates") if isinstance(loc.get("coordinates"), dict) else {}
         lat, lon = _num(co.get("latitude")), _num(co.get("longitude"))
         if lat is not None and lon is not None and (lat or lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
-            return {"lat": lat, "lon": lon, "tz": here_zone(src, src.zone.key), "label": _label(town or "Your trip"),
-                    "exact": True, "ask": False}
-        if town:
-            hit = next((z for z in zones() if city(z).lower() == town.lower()), "")
-            if hit:
-                z = zones()[hit]
-                return {"lat": z[0], "lon": z[1], "tz": here_zone(src, src.zone.key), "label": _label(town),
-                        "exact": True, "ask": False}
+            return _placed(lat, lon, town or "Your trip", src)
+        at = _named(town)
+        if at:
+            return _placed(*at, town, src)
     return None
+
+
+# A flight on the calendar, in one of three forms. Its title starts with "Flight" and says where it goes after "to"
+# (as a calendar writes one from a booking: "Flight to Zurich (LX 39)"). Or its location is an airport (the word, or
+# a large airport's code in brackets or at its end: "Terminal 1 (DEN)", "Denver DEN") and its title says where it
+# goes after "to": a flight's location is where it leaves from, never where it goes. Or its title holds two large
+# airports' codes with an arrow between them ("DEN → ZRH"); with a dash, ">" or "to" in the arrow's place ("UA 123
+# DEN-ZRH") only beside a flight's number, "Flight" or an airport, since two months or two days can look the same.
+_FLIGHT = re.compile(r"^\W*flight\b", re.I)
+_AIRPORT = re.compile(r"\bairport\b", re.I)
+_SPOT = re.compile(r"[(\[]([A-Z]{3})[)\]]|\b([A-Z]{3})$")
+_TO = re.compile(r"\bto\s+([^()\[\]]+)", re.I)
+_PAIR = re.compile(r"(\b[A-Z][A-Z0-9] ?\d{1,4}:?\s+)?\b([A-Z]{3})\s*(→|➔|->|✈\ufe0f?|>|–|—|-|\bto\b)\s*([A-Z]{3})\b")
+_ARROWS = ("→", "➔", "->", "✈")
+_CODE = re.compile(r"\b[A-Z]{3}\b")
+
+
+def flight_to(e: dict) -> tuple[float, float, str] | None:
+    """Where a calendar event flies to: (lat, lon, the name its title
+    gives the place), or None when it is no flight (the forms above) or no
+    table here knows where it goes (_named, airports)."""
+    title = " ".join(str(e.get("subject") or "").split())[:200]
+    loc = e.get("location") if isinstance(e.get("location"), dict) else {}
+    spot = " ".join(str(loc.get("displayName") or "").split())[:200]
+    codes = airports()[0]
+    code = _SPOT.search(spot)
+    sure = bool(_FLIGHT.search(title) or _AIRPORT.search(spot) or (code and (code[1] or code[2]) in codes))
+    pair = _PAIR.search(title)
+    if pair and pair[2] in codes and pair[4] in codes and (sure or pair[1] or pair[3].startswith(_ARROWS)):
+        return (*codes[pair[4]], pair[4])
+    to = _TO.search(title)
+    if not to or not sure:
+        return None
+    words = to[1].split(",")[0].split()[:5]
+    for n in range(len(words), 0, -1):  # "Zurich", "San Francisco", and "Zurich - LX 39" by its first word
+        at = _named(" ".join(words[:n]))
+        if at:
+            return (*at, " ".join(words[:n]))
+    named = next((c for c in _CODE.findall(to[1]) if c in codes), "")
+    return (*codes[named], named) if named else None
+
+
+def destination(src, st: dict) -> dict | None:
+    """Where he goes today, from the calendar alone: the place today's
+    flight goes to (the day's last flight; a flight home that has not left
+    yet does not count, so a day trip's place holds until he flies back),
+    else the place of a trip block that starts today. None when the
+    calendar names none, when no table here knows the place, and when the
+    place is home (nearer than TRIP_KM): after the flight home has left the
+    day has no destination."""
+    H = _home_screen()
+    home = _home_point(st, src.zone.key)
+
+    def is_home(lat: float, lon: float) -> bool:
+        return home is not None and _km(lat, lon, *home) <= st.get("trip_km", TRIP_KM)
+    zone, legs = H.here(src), []
+    today = datetime.fromtimestamp(src.now, zone).date()
+    for e in _events(src):
+        start = None if e.get("isAllDay") else H._event_time(e.get("start"))
+        to = flight_to(e) if start is not None and datetime.fromtimestamp(start, zone).date() == today else None
+        if to:
+            legs.append((start, to))
+    legs.sort(key=lambda leg: leg[0])
+    while legs and legs[-1][0] > src.now and is_home(*legs[-1][1][:2]):
+        legs.pop()
+    if legs:
+        lat, lon, name = legs[-1][1]
+        return None if is_home(lat, lon) else _placed(lat, lon, name, src)
+    got = calendar_place(src, first_day=True)
+    return got if got and not is_home(got["lat"], got["lon"]) else None
 
 
 def where(src, md: dict | None, st: dict) -> dict | None:
@@ -851,7 +1005,10 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     when no place can be named. In this order: the place "Where am I?" set on this trip (away,
     in the zone he is in, younger than the trip days), until a place his
     phone sends after it says he is home; the phone's place (followed())
-    when it is farther than TRIP_KM from home; home, when it is nearer (with
+    when it is farther than TRIP_KM from home; where he goes today
+    (destination()), so on the morning of a flight the phone at home does
+    not keep the line at home, and once the phone is away its own place
+    stands; home, when the phone is nearer than TRIP_KM (with
     no home place set, the phone's own place, and on a day that is no trip
     that place is home however far from the zone's city it is);
     away, today's trip block on the calendar or the zone's city; a time
@@ -882,6 +1039,9 @@ def where(src, md: dict | None, st: dict) -> dict | None:
         name = f"near {city(zone)}" if zone and far <= NEAR_KM else "Here"
         return {"lat": manual["lat"], "lon": manual["lon"], "tz": manual["tz"], "label": _label(name),
                 "exact": True, "ask": False}
+    dest = destination(src, st)
+    if dest:
+        return dest
     if kind != "normal" and not at_home:
         cal = calendar_place(src)
         if cal:
@@ -931,8 +1091,8 @@ def _temp(c: float, unit: str) -> int:
 
 
 def _weather(st: dict, pl: dict, now: float) -> dict | None:
-    w = st.get("weather") or {}
-    if not pl["exact"] or w.get("key") != place_key(pl["lat"], pl["lon"]):
+    w = kept(st.get("weather")).get(place_key(pl["lat"], pl["lon"]))
+    if not pl["exact"] or not w:
         return None
     at = _num(w.get("at"))
     if at is None or not 0 <= now - at <= STALE_S or not isinstance(w.get("now"), dict):
@@ -1129,7 +1289,8 @@ def main(argv: list[str] | None = None) -> int:
             st = load()
             w = _read_json(CACHE_FILE)
             out = {**{k: st[k] for k in ("sky", "temp", "wind", "place", "trip")},
-                   "weather": {"place": w.get("key"), "read_at": w.get("at"), "tried_at": w.get("tried")} if w else None}
+                   "weather": [{"place": k, "read_at": v.get("at"), "tried_at": v.get("tried")}
+                               for k, v in sorted(kept(w).items())] or None}
         elif args.cmd == "mode":
             out = save({"sky": args.value})
         elif args.cmd == "place":

@@ -249,7 +249,8 @@ def test_settings_home_has_weather_as_one_switch_with_the_units_follow_and_the_h
     expect(rows.get_by_role("switch")).to_have_count(2)  # Weather, and Follow where I am
     expect(rows.locator("input[value='F']")).to_be_checked()
     expect(page.locator("#sky-note")).to_have_text(note)
-    expect(rows).to_contain_text("It sends your place rounded to about 10 km, and nothing else about you.")
+    expect(rows).to_contain_text("On the day you fly, it is for where you fly to, from your calendar.")
+    expect(rows).to_contain_text("It sends the place the forecast is for, rounded to about 10 km, and nothing else about you.")
     expect(rows).to_contain_text("Nothing is asked until Tacitus knows your place.")
     for gone in ("The sky", "Sun and moon", "Scenery", "Still scenery", "Match my place", "Cities"):
         expect(rows).not_to_contain_text(gone)
