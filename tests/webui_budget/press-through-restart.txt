@@ -1,0 +1,1 @@
++3  a card's button and a choice on Today go again while the bot restarts, once per nonce

@@ -713,6 +713,7 @@ class Stub:
         self.refuse_streams = 0
         self.refuse_posts = 0   # the next sends answer 503, as a restarting host does
         self.refused_posts: list = []
+        self.press_nonces: list = []  # the nonce of each press on a card that got through
         self.post_nonces: list = []   # one per post, the browser's nonce or None
         self.generation = 0
         self.frozen = -1  # freeze_streams(): the streams up to this generation say nothing more and stay open
@@ -1242,7 +1243,7 @@ class Stub:
 
     def home_act(self, body: dict):
         """POST /api/home/act: (the answer, a call to run once it is sent)."""
-        self.acts.append(body)
+        self.acts.append({k: v for k, v in body.items() if k != "nonce"})
         if body.get("choice") in self.act_answers:
             out, after = self.act_answers[body["choice"]], None
         else:
@@ -2407,6 +2408,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if len(parts) == 4 and parts[0] == "cards" and parts[3] == "actions":
             body = json.loads(self._body() or b"{}")
+            if s.refuse_posts > 0:
+                s.refuse_posts -= 1
+                s.refused_posts.append(body)
+                return self._json(502, {"error": "HTTP 502"})
+            s.press_nonces.append(body.pop("nonce", None))
             if s.proof_ask is not None and "proof" not in body:
                 return self._json(428, {"error": "Confirm this send on your device.", "proof": s.proof_ask})
             if s.proof_ask is not None and "pass" in (body.get("proof") or {}) and body["proof"]["pass"] != s.day_pass:

@@ -6601,6 +6601,21 @@ class WebFrontend(ChatFrontend):
         if nonce and isinstance(row, dict) and row.get("id"):
             self._nonces[nonce] = (time.time(), row)
 
+    def press_once(self, nonce: Any, press: Callable[[], tuple[dict, Any]]) -> tuple[dict, Any]:
+        """(the answer, a call to run once it is sent) of a press on a card
+        or a Home item. The app sends a press the host did not answer again
+        with the same `nonce`: one already taken gets its first answer and
+        runs nothing. A refused press (an error, `ok` false) is not kept."""
+        if nonce is not None and (not isinstance(nonce, str) or not nonce or len(nonce) > NONCE_MAX_CHARS):
+            raise _HttpError(400, "nonce is a short string")
+        seen = self._nonce_seen(f"press:{nonce}") if nonce else None
+        if seen is not None:
+            return seen, None
+        out, after = press()
+        if nonce and out.get("ok"):
+            self._nonces[f"press:{nonce}"] = (time.time(), out)
+        return out, after
+
     def _reroute(self, channel: str, thread_key: str | None) -> tuple[str, str | None]:
         """Where the owner's typed message or upload goes: (channel, thread
         key). Action requests (the DM) takes button presses only, so words
@@ -7652,17 +7667,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(400, "action_id is required")
                 selected, text = body.get("selected"), body.get("text")
                 self._refuse_pair_link(text)
-                trigger = fe.new_modal_trigger()
-                grant: dict = {}
-                after = fe.web_action(segs[1], segs[2], action_id,
-                                      selected if isinstance(selected, str) else "",
-                                      text if isinstance(text, str) else "", trigger,
-                                      proof=body.get("proof"), grant=grant)
-                if after is None:
-                    fe.modal_done(trigger)
-                else:
-                    after = functools.partial(fe.run_then_done, after, trigger)
-                self._json(200, {"ok": True, "trigger": trigger, **grant})
+
+                def press() -> tuple[dict, Any]:
+                    trigger = fe.new_modal_trigger()
+                    grant: dict = {}
+                    after = fe.web_action(segs[1], segs[2], action_id,
+                                          selected if isinstance(selected, str) else "",
+                                          text if isinstance(text, str) else "", trigger,
+                                          proof=body.get("proof"), grant=grant)
+                    if after is None:
+                        fe.modal_done(trigger)
+                    else:
+                        after = functools.partial(fe.run_then_done, after, trigger)
+                    return {"ok": True, "trigger": trigger, **grant}, after
+                out, after = fe.press_once(body.get("nonce"), press)
+                self._json(200, out)
                 return after
             if n == 2 and segs[0] == "modals":
                 # Saving a window a card button opened (a draft's text): the
@@ -7777,11 +7796,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._refuse_pair_link(arg)
             if not isinstance(seen, str) or len(seen) > 64:
                 raise _HttpError(400, "version is the item's version")
-            try:
-                out, after = home.act(ref, choice, arg, seen)
-            except Exception:
-                log.exception("web chat: a choice on a Home item failed")
-                out, after = {"ok": False, "said": HOME_ACT_FAILED}, None
+
+            def press() -> tuple[dict, Any]:
+                try:
+                    return home.act(ref, choice, arg, seen)
+                except Exception:
+                    log.exception("web chat: a choice on a Home item failed")
+                    return {"ok": False, "said": HOME_ACT_FAILED}, None
+            out, after = self.fe.press_once(body.get("nonce"), press)
             self._json(200, out)
             return after
         if method == "POST" and rest == ["undo"]:

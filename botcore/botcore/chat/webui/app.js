@@ -865,7 +865,8 @@ async function act(msg, body, box) {
   const note = box.querySelector('.card-note');
   const say = (text, ask = null) => { note.textContent = text; box.proofAsk = ask; S.cardSaid.set(msg.id, { at: msg.updated_at, text, ask }); };
   let at; // when the press went: the stream's word of it can come before the reply does
-  const post = (b) => { at = Date.now(); return call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b); };
+  const nonce = sendNonce(); // a press the restarting bot missed goes again, as a message does, and counts once
+  const post = (b) => sending(() => { at = Date.now(); return call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, { ...b, nonce }); }, () => { note.textContent = RETRYING(); });
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
   box.dataset.acting = ''; // on its way: a redraw keeps this card as it is (drawItem, renderThread)
@@ -2488,7 +2489,8 @@ async function homeAct(it, choice, arg) {
   note('Working...');
   let out;
   try {
-    out = await call('POST', '/home/act', { ref, choice, version: (S.homeCards.get(ref) || {}).version, ...(arg == null ? {} : { arg }) });
+    const body = { ref, choice, version: (S.homeCards.get(ref) || {}).version, nonce: sendNonce(), ...(arg == null ? {} : { arg }) };
+    out = await sending(() => call('POST', '/home/act', body), () => note(RETRYING()));
   } catch (e) { out = { said: e.status === 403 && T.relay ? noCards() : `That did not work: ${e.message}` }; }
   spot.busy = false;
   ctl.forEach((c) => { c.disabled = cardsOff(); });
@@ -3324,6 +3326,7 @@ async function give(list) {
 // restarts for a deploy, or a 502/503/504) goes again, with the same nonce
 // so the host posts it once, for up to ~45 s. `step` says how long the
 // composer has been trying.
+const RETRYING = () => `${B.assistant} is not answering (a restart?). Trying again.`;
 const SEND_RETRY_S = [1, 2, 4, 8, 10, 10, 10];
 function retriable(e) {
   return e instanceof TypeError || [502, 503, 504].includes(e && e.status);
@@ -3353,7 +3356,7 @@ async function submit(build, text, files, to = null) {
   S.sending = true;
   $('composer').classList.add('busy');
   try {
-    const m = await sending(() => build(ch, tk), () => note(`${B.assistant} is not answering (a restart?). Trying again.`));
+    const m = await sending(() => build(ch, tk), () => note(RETRYING()));
     sent(place, text, files);
     note('');
     if (m && m.id) ingest(m);
