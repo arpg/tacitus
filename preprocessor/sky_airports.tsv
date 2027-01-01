@@ -118,7 +118,7 @@ BLA	10.11	-64.69	Barcelona
 BLJ	35.75	6.31	Batna
 BLL	55.74	9.16	Billund
 BLQ	44.54	11.29	Bologna
-BLR	13.20	77.71	Bengaluru
+BLR	13.20	77.71	Bengaluru/Bangalore
 BLZ	-15.68	34.97	Blantyre
 BME	-17.95	122.23	Broome
 BNA	36.12	-86.68	Nashville
@@ -256,7 +256,7 @@ DBB	30.92	28.46	El Alamein
 DBV	42.56	18.27	Dubrovnik
 DCA	38.85	-77.04	Washington
 DEB	47.49	21.62	Debrecen
-DEL	28.56	77.10	New Delhi
+DEL	28.56	77.10	New Delhi/Delhi
 DEN	39.86	-104.67	Denver
 DFW	32.90	-97.04	Dallas-Fort Worth
 DIL	-8.55	125.52	Dili
@@ -335,7 +335,7 @@ FKB	48.78	8.08	Rheinmünster
 FKI	0.48	25.34	Kisangani
 FLL	26.07	-80.15	Fort Lauderdale
 FLN	-27.67	-48.55	Florianópolis
-FLR	43.81	11.20	Firenze (FI)
+FLR	43.81	11.20	Firenze (FI)/Florence
 FMM	47.99	10.24	Memmingen
 FMO	52.13	7.69	Greven
 FNA	8.62	-13.20	Freetown (Lungi-Town)
@@ -344,7 +344,7 @@ FNJ	39.22	125.67	Pyongyang
 FOC	25.93	119.67	Fuzhou (Changle)
 FOR	-3.78	-38.53	Fortaleza
 FPO	26.56	-78.70	Freeport
-FRA	50.03	8.56	Frankfurt am Main
+FRA	50.03	8.56	Frankfurt am Main/Frankfurt
 FRW	-21.16	27.47	Francistown
 FSC	41.50	9.10	Figari
 FSZ	34.80	138.19	Makinohara / Shimada
@@ -368,7 +368,7 @@ GMP	37.56	126.79	Seoul
 GND	12.00	-61.79	Saint George's
 GNJ	40.74	46.32	Ganja
 GNY	37.45	38.90	Şanlıurfa
-GOA	44.41	8.84	Genova (GE)
+GOA	44.41	8.84	Genova (GE)/Genoa
 GOH	64.19	-51.68	Nuuk
 GOI	15.38	73.83	Vasco da Gama
 GOJ	56.23	43.79	Nizhny Novgorod
@@ -470,7 +470,7 @@ IPC	-27.17	-109.42	Isla De Pascua
 IPH	4.57	101.09	Ipoh
 IQQ	-20.54	-70.18	Iquique
 IQT	-3.78	-73.31	Iquitos
-ISB	33.55	72.83	Attock
+ISB	33.55	72.83	Attock/Islamabad
 ISK	20.12	73.91	Nashik
 IST	41.27	28.73	Istanbul
 ITM	34.78	135.44	Osaka
@@ -540,7 +540,7 @@ KOJ	31.80	130.72	Kagoshima
 KOS	10.57	103.63	Preah Sihanouk
 KOV	53.33	69.59	Kokshetau
 KQT	37.87	68.86	Bokhtar
-KRK	50.08	19.78	Balice
+KRK	50.08	19.78	Balice/Krakow
 KRN	67.82	20.34	Kiruna
 KRR	45.03	39.17	Krasnodar
 KRS	58.20	8.09	Kristiansand(Kjevik)
@@ -575,7 +575,7 @@ LBV	0.46	9.41	Libreville
 LCA	34.88	33.62	Larnaca
 LCJ	51.72	19.40	Łódź
 LED	59.80	30.26	St. Petersburg
-LEJ	51.42	12.23	Schkeuditz
+LEJ	51.42	12.23	Schkeuditz/Leipzig
 LFW	6.17	1.25	Lomé
 LGA	40.78	-73.87	New York
 LGB	33.82	-118.15	Long Beach
@@ -585,9 +585,9 @@ LHE	31.52	74.40	Lahore
 LHR	51.47	-0.46	London
 LHW	36.52	103.62	Lanzhou (Yongdeng)
 LIH	21.97	-159.34	Lihue, Kauai
-LIL	50.57	3.10	Lesquin
+LIL	50.57	3.10	Lesquin/Lille
 LIM	-12.02	-77.11	Lima
-LIN	45.45	9.28	Segrate (MI)
+LIN	45.45	9.28	Segrate (MI)/Milan
 LIR	10.59	-85.54	Liberia
 LIS	38.78	-9.14	Lisbon
 LJG	26.68	100.24	Lijiang
@@ -617,7 +617,7 @@ LXR	25.67	32.71	Luxor
 LYA	34.74	112.39	Luoyang (Laocheng)
 LYG	34.41	119.18	Lianyungang
 LYP	31.36	73.00	Faisalabad
-LYS	45.73	5.09	Colombier-Saugnieu, Rhône
+LYS	45.73	5.09	Colombier-Saugnieu, Rhône/Lyon
 MAA	12.99	80.17	Chennai
 MAD	40.49	-3.57	Madrid
 MAH	39.86	4.22	Mahón (Maó)
@@ -665,7 +665,7 @@ MPL	43.58	3.96	Montpellier/Méditerranée
 MPM	-25.92	32.57	Maputo
 MQF	53.39	58.76	Magnitogorsk
 MQP	-25.38	31.11	Mbombela
-MRS	43.44	5.21	Marignane, Bouches-du-Rhône
+MRS	43.44	5.21	Marignane, Bouches-du-Rhône/Marseille
 MRU	-20.43	57.68	Plaine Magnien
 MRV	44.23	43.08	Mineralnyye Vody
 MSP	44.88	-93.22	Minneapolis
@@ -681,7 +681,7 @@ MUX	30.20	71.42	Multan
 MVD	-34.84	-56.03	Ciudad de la Costa
 MWX	34.99	126.38	Muan (Piseo-ri)
 MWZ	-2.45	32.94	Mwanza
-MXP	45.63	8.73	Ferno (VA)
+MXP	45.63	8.73	Ferno (VA)/Milan
 MYJ	33.83	132.70	Matsuyama
 MYR	33.68	-78.93	Myrtle Beach
 MZG	23.57	119.63	Huxi
@@ -690,7 +690,7 @@ MZT	23.16	-106.26	Mazatlàn
 NAG	21.09	79.05	Nagpur
 NAJ	39.19	45.46	Nakhchivan
 NAN	-17.76	177.44	Nadi
-NAP	40.89	14.29	Napoli
+NAP	40.89	14.29	Napoli/Naples
 NAS	25.04	-77.47	Nassau
 NAT	-5.77	-35.37	Natal
 NAV	38.77	34.53	Nevşehir
@@ -990,7 +990,7 @@ TFS	28.04	-16.57	Tenerife
 TFU	30.31	104.44	Chengdu (Jianyang)
 TGD	42.36	19.25	Podgorica
 THR	35.69	51.31	Tehran
-TIA	41.41	19.72	Rinas
+TIA	41.41	19.72	Rinas/Tirana
 TIF	21.48	40.54	Taif
 TIJ	32.54	-116.97	Tijuana
 TIR	13.63	79.54	Tirupati
@@ -1021,7 +1021,7 @@ TPE	25.08	121.23	Taoyuan
 TQO	20.17	-87.66	Tulum
 TRD	63.46	10.92	Trondheim
 TRF	59.19	10.26	Sandefjord(Torp)
-TRN	45.20	7.65	Caselle Torinese (TO)
+TRN	45.20	7.65	Caselle Torinese (TO)/Turin
 TRS	45.83	13.47	Ronchi dei Legionari/Trieste
 TRU	-8.08	-79.11	Trujillo
 TRV	8.48	76.92	Thiruvananthapuram
@@ -1066,7 +1066,7 @@ VAR	43.23	27.83	Varna
 VAV	-18.59	-173.96	Vava'u Island
 VBY	57.66	18.35	Visby
 VCA	10.08	105.71	Can Tho
-VCE	45.51	12.35	Venezia (VE)
+VCE	45.51	12.35	Venezia (VE)/Venice
 VCP	-23.01	-47.13	Campinas
 VER	19.14	-96.19	Veracruz
 VFA	-18.10	25.84	Victoria Falls
@@ -1082,7 +1082,7 @@ VNO	54.63	25.29	Vilnius
 VNS	25.45	82.86	Varanasi
 VOG	48.78	44.34	Volgograd
 VRA	23.03	-81.44	Matanzas
-VRN	45.39	10.89	Caselle (VR)
+VRN	45.39	10.89	Caselle (VR)/Verona
 VSA	17.99	-92.82	Villahermosa
 VST	59.59	16.63	Stockholm / Västerås
 VTE	17.99	102.57	Vientiane

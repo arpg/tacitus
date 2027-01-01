@@ -251,7 +251,7 @@ def test_settings_home_has_weather_as_one_switch_with_the_units_follow_and_the_h
     expect(page.locator("#sky-note")).to_have_text(note)
     expect(rows).to_contain_text("On the day you fly, it is for where you fly to, from your calendar.")
     expect(rows).to_contain_text("It sends the place the forecast is for, rounded to about 10 km, and nothing else about you.")
-    expect(rows).to_contain_text("Nothing is asked until Tacitus knows your place.")
+    expect(rows).to_contain_text("Nothing is asked until Tacitus knows your place or a place from your calendar.")
     for gone in ("The sky", "Sun and moon", "Scenery", "Still scenery", "Match my place", "Cities"):
         expect(rows).not_to_contain_text(gone)
     expect(page.locator("#sky-sceneries, #sky-cities, #sky-matched, #sky-rows [name='still'], #sky-rows [name='scenery']")).to_have_count(0)

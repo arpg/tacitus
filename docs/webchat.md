@@ -1579,7 +1579,12 @@ on a trip with no place, else empty. The first match wins:
   "Here: rain from 3 pm" where no city is near, and "Zurich: snow from
   3 pm" or "ZRH: snow from 3 pm" for a destination, as the calendar names
   it. At home the line names no place. Every hour the line says is on the
-  clock the owner reads (the zone he is in), a destination's too.
+  clock the owner reads (the zone he is in). A calendar place's line (a
+  destination's) is on that place's own clock: at 8 am at home, "Zurich:
+  snow from 10 pm" is 10 pm in Zurich, and "today" and "tonight" are
+  Zurich's. The weather's answer names the place's time zone (`tz` in the
+  reading kept); with an answer that names none, the line is on the clock
+  he reads.
 - The line shows while the reading kept for that place is under three
   hours old. After that nothing shows, until a new reading comes.
 - The weather (WMO codes, mapped to what falls in one table, `sky.WMO`)
@@ -1597,15 +1602,16 @@ on a trip with no place, else empty. The first match wins:
   asked for, and neither is a destination that no table here knows. One
   read asks for one place, the one the line is for. The request is one HTTPS GET to `api.open-meteo.com` with the
   latitude and longitude rounded to one decimal (about 11 km) and the
-  names of the fields asked for; the machine's internet address is seen as
-  by any website. No name, no time zone and no unit leave it (it asks in
-  metric and converts here). At most one request every 30 minutes, a
+  names of the fields asked for, with `timezone=auto`, which asks the
+  service to name the time zone of that place; the machine's internet
+  address is seen as by any website. No name, no time zone of the owner's
+  and no unit leave it (it asks in metric and converts here). At most one request every 30 minutes, a
   failed one included, at least a minute apart whatever the place, one at
   a time, and only while a device reads Home or one looked in the last two
   hours. Each request is in the owner-private outbound log
   (`outbound-owner.jsonl`). The answers are kept in the owner-private
   `sky-weather.json`, each place's apart (`{"tried", "places": {"40.0,-105.3":
-  {"tried", "at", "now", "hours"}}}`, the four places last tried): home's
+  {"tried", "at", "now", "hours", "tz"}}}`, the four places last tried): home's
   and a destination's stand side by side, so the line goes from one to
   the other and back with no new request while each is under 30 minutes
   old. Turning Weather off in Settings stops every request.
@@ -1617,8 +1623,12 @@ travel or vacation: the place "Where am I?" set on this trip (in the same
 time zone, younger than `home.sky.trip_days` days, 14 by default; it is
 not used once he is home); else today's trip block on the calendar when
 its location has coordinates, or a city a table here knows (the address's
-city, else the first words of a location typed by hand: "Zurich", "Tokyo,
-Japan", "Boston"; the tables are under Where he goes today); else, in another
+city, else a part of a location typed by hand: "Zurich", "Tokyo, Japan",
+"Hall 2, Boston, MA"; the tables are under Where he goes today). When the
+location names no place the block's title is read: the town after "to",
+"in" or "at" ("Trip to Boston", "Away in Boston"), else the town in its
+own capitals ("Zurich trip", "Travel: Zurich"). A title's town is one a
+large airport serves, so "Easter trip" names no place. Else, in another
 time zone (the device's, or travel mode's), that zone's city, with no
 forecast. The line's place then holds a button: "No forecast for this trip
 yet. Where am I?" reads this device's location on that tap alone (the
@@ -1650,7 +1660,10 @@ left out):
   last one names the destination, so a connection gives where he ends
   the day; a flight home that has not left yet does not count, so a day
   trip keeps its place until he flies back, and after the flight home
-  has left the day has no destination.
+  has left the day has no destination. A connection whose last flight
+  cannot be placed (its title starts with "Flight" or holds a flight's
+  number, and no table knows where it goes) is no destination: the city
+  he changes planes in is never named.
 - **A trip block that starts today**: the all-day block of Where he is,
   with its place. On its first day it stands even while the phone is at
   home; on its later days a phone at home means home. A block that starts
@@ -1663,7 +1676,9 @@ zone after; a town a large airport serves or a large airport's code,
 from the airports table (`preprocessor/sky_airports.tsv`, built by
 `scripts/sky_airports.py` from OurAirports, public domain: each large
 airport with scheduled flights, its code, its place to two decimals and
-its town, 1,149 rows). Names compare without accents or capitals. A town
+its town, 1,149 rows; where the source's town is not the city a flight
+names, the script adds the city: "Frankfurt", "Milan", "Lyon", "Venice",
+"Delhi" and a few more). Names compare without accents or capitals. A town
 name that two airports farther than 100 km apart share ("Portland") is
 in no table, and a regional airport's town is in none either: such a
 destination, like any the tables do not know, is no destination, so the

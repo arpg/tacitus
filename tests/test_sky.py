@@ -105,10 +105,11 @@ def hours(now: float, rows) -> list:
 
 
 def weather(now: float, code: int, t: float, *, wind: float = 8.0, rows=(), age: float = 600,
-            place=HOME, beside: dict | None = None) -> dict:
-    """The weather kept for `place`, as sky-weather.json holds it; `beside`: another place's, kept with it."""
+            place=HOME, beside: dict | None = None, tz: str = "") -> dict:
+    """The weather kept for `place`, as sky-weather.json holds it; `beside`: another place's, kept with it;
+    `tz`: the place's zone, as the weather service named it."""
     reading = {"at": now - age, "tried": now - age, "now": {"t": t, "code": code, "wind": wind, "time": now - age},
-               "hours": hours(now, rows)}
+               "hours": hours(now, rows), **({"tz": tz} if tz else {})}
     return {"tried": now - age, "places": {**(beside or {}).get("places", {}),
                                            K.place_key(place["lat"], place["lon"]): reading}}
 
@@ -199,14 +200,15 @@ def test_the_coordinates_leave_rounded_to_a_tenth_and_nothing_else_about_him():
     assert parts.scheme == "https" and parts.hostname == "api.open-meteo.com"
     q = dict(urllib.parse.parse_qsl(parts.query))
     assert q == {"latitude": "40.0", "longitude": "-105.3", "current": "temperature_2m,weather_code,wind_speed_10m",
-                 "hourly": "temperature_2m,weather_code", "forecast_days": "2", "timeformat": "unixtime"}
+                 "hourly": "temperature_2m,weather_code", "forecast_days": "2", "timeformat": "unixtime",
+                 "timezone": "auto"}  # "auto": the service names the place's zone; his own zone is not sent
     assert K.rounded(-33.8688, 151.2093) == (-33.9, 151.2)
     assert K.place_key(40.0149, -105.2705) == "40.0,-105.3" == K.place_key(40.04, -105.26)
 
 
 def test_a_request_sends_the_rounded_place_and_reads_a_checked_answer(monkeypatch, private):
     seen = {}
-    body = json.dumps({"current": {"time": NOON, "temperature_2m": 11.5, "weather_code": 2, "wind_speed_10m": 9.0},
+    body = json.dumps({"timezone": "Europe/Zurich", "current": {"time": NOON, "temperature_2m": 11.5, "weather_code": 2, "wind_speed_10m": 9.0},
                        "hourly": {"time": [NOON + 3600, NOON + 7200, NOON + 10800],
                                   "weather_code": [3, 777, 61], "temperature_2m": [11.0, 10.0, None]}}).encode()
 
@@ -230,7 +232,9 @@ def test_a_request_sends_the_rounded_place_and_reads_a_checked_answer(monkeypatc
     assert "latitude=40.0&longitude=-105.3" in seen["url"] and seen["timeout"] == K.TIMEOUT_S
     assert seen["headers"]["User-agent"] == "Tacitus"
     assert got == {"now": {"t": 11.5, "code": 2, "wind": 9.0, "time": NOON},
-                   "hours": [[NOON + 3600, 3, 11.0]]}  # an unknown code and a missing reading are dropped
+                   "hours": [[NOON + 3600, 3, 11.0]],  # an unknown code and a missing reading are dropped
+                   "tz": "Europe/Zurich"}  # the place's zone, as the service names it
+    assert K.OpenMeteo.parse({**json.loads(body), "timezone": "Not/AZone"})["tz"] == ""
     log = private / "logs" / "outbound-owner.jsonl"
     rec = json.loads(log.read_text().splitlines()[-1])
     assert rec["event"] == "fetch" and rec["source"] == "sky" and rec["host"] == "api.open-meteo.com"
@@ -469,7 +473,7 @@ def test_with_no_place_and_no_known_zone_there_is_nothing_to_show():
 
 FLY = datetime(2026, 3, 24, 8, 0, tzinfo=DENVER).timestamp()    # the morning of a flight, the phone still at home
 ZURICH = dict(zip(("lat", "lon"), K.zones()["Europe/Zurich"][:2]))
-SNOW = [(3, 2)] * 6 + [(73, 0)] * 9    # dry until 3 pm on the clock he reads, then snow to midnight
+SNOW = [(3, 2)] * 6 + [(73, 0)] * 9    # dry until 3 pm at home, which is 10 pm in Zurich, then snow
 FAIR = [(0, 13)] * 15
 PHONE = "phone0123456789a"
 TRIP = {"kind": "travel", "until": "", "why": "calendar"}
@@ -488,22 +492,24 @@ def phone_at(st: dict, now: float, pos=(40.0, -105.3), tz="America/Denver") -> d
 
 
 def two_places(now: float = FLY) -> dict:
-    """The weather kept for home (fair) and for Zurich (snow from 3 pm), apart."""
-    return weather(now, 0, 4.0, rows=SNOW, place=ZURICH, beside=weather(now, 0, 12.0, rows=FAIR))
+    """The weather kept for home (fair) and for Zurich (snow from 10 pm there), apart."""
+    return weather(now, 0, 4.0, rows=SNOW, place=ZURICH, tz="Europe/Zurich", beside=weather(now, 0, 12.0, rows=FAIR))
 
 
 def test_on_the_day_of_a_flight_the_line_is_the_destinations_while_the_phone_is_at_home():
     st = phone_at(state(w=two_places()), FLY)
     assert tile(FLY, st) == {"line": "Dry today, high 55°", "ask": ""}  # no flight: home's, with no name
     day = {"todays_events": [flight("Flight to Zurich (LX 39)", 17, "Denver DEN")]}  # as a calendar writes a booking
-    assert tile(FLY, st, briefing=day) == {"line": "Zurich: snow from 3 pm", "ask": ""}  # one line, the destination's
+    assert tile(FLY, st, briefing=day) == {"line": "Zurich: snow from 10 pm", "ask": ""}  # one line, on Zurich's clock
     src = F.sources()
     src.now, src.sky, src.briefing = FLY, st, {**src.briefing, **day}
-    assert H.build(src)["forecast"] == {"line": "Zurich: snow from 3 pm", "ask": ""}  # as Home's payload carries it
+    assert H.build(src)["forecast"] == {"line": "Zurich: snow from 10 pm", "ask": ""}  # as Home's payload carries it
     got = place(FLY, st, briefing=day)
     assert (got["label"], got["exact"], got["ask"], got.get("home")) == ("Zurich", True, False, None)
-    assert line(FLY, state(w=two_places()), briefing=day) == "Zurich: snow from 3 pm"  # no phone's place at all: the same
-    plain("Zurich: snow from 3 pm")
+    assert line(FLY, state(w=two_places()), briefing=day) == "Zurich: snow from 10 pm"  # no phone's place at all: the same
+    plain("Zurich: snow from 10 pm")
+    unnamed = weather(FLY, 0, 4.0, rows=SNOW, place=ZURICH)  # an answer that names no zone: the clock he reads
+    assert line(FLY, state(w=unnamed), briefing=day) == "Zurich: snow from 3 pm"
     # after landing the phone's own place takes over, as on any trip
     landed = phone_at(state(w=two_places()), FLY + 12 * 3600, pos=(47.4, 8.6), tz="Europe/Zurich")
     there = place(FLY + 12 * 3600, landed, briefing=day, device_zone="Europe/Zurich")
@@ -513,7 +519,7 @@ def test_on_the_day_of_a_flight_the_line_is_the_destinations_while_the_phone_is_
     assert line(FLY, st, briefing=later) == "Dry today, high 55°"
     next_day = FLY + 86400
     st = phone_at(state(w=two_places(next_day)), next_day)
-    assert line(next_day, st, briefing=later) == "Zurich: snow from 3 pm"
+    assert line(next_day, st, briefing=later) == "Zurich: snow from 10 pm"
     for skipped in ({"isCancelled": True}, {"responseStatus": {"response": "declined"}}):
         off = {"todays_events": [{**flight("Flight to Zurich (LX 39)", 17), **skipped}]}
         assert place(FLY, st, briefing=off)["home"]
@@ -523,14 +529,21 @@ def test_on_the_day_of_a_flight_the_line_is_the_destinations_while_the_phone_is_
     ("Flight to Zurich (LX 39)", "Denver DEN", "Zurich", "Europe/Zurich"),   # a calendar's own event from a booking
     ("Flight to Zurich", "", "Zurich", "Europe/Zurich"),                     # typed by hand
     ("Flight to Zurich - LX 39", "", "Zurich", "Europe/Zurich"),
+    ("Flight to Z\u00fcrich (LX 39)", "", "Z\u00fcrich", "Europe/Zurich"),         # names compare without accents
     ("Flight to San Francisco (UA 234)", "", "San Francisco", "SFO"),        # a town a large airport serves
     ("Flight to Washington, DC (UA 5)", "", "Washington", "DCA"),
+    ("Flight to Frankfurt (LH 447)", "", "Frankfurt", "FRA"),                # a city its airport's town does not name
+    ("Flight to Milan (LH 1)", "", "Milan", "LIN"),
+    ("Flight to Lyon (LH 1)", "", "Lyon", "LYS"),
+    ("Flight to Venice (LH 1)", "", "Venice", "VCE"),
+    ("Flight to Delhi (LH 1)", "", "Delhi", "DEL"),
     ("Flight to ZRH", "", "ZRH", "ZRH"),                                     # a code in place of the city
     ("UA 234 to Boston", "Denver International Airport", "Boston", "BOS"),   # the location is an airport
     ("LX 39 to Zurich", "Terminal 1 (DEN)", "Zurich", "Europe/Zurich"),      # the location holds an airport's code
     ("DEN \u2192 ZRH", "", "ZRH", "ZRH"),                                    # two codes and an arrow
     ("DEN -> ZRH", "", "ZRH", "ZRH"),
     ("UA 123 DEN-ZRH", "", "ZRH", "ZRH"),                                    # a dash beside the flight's number
+    ("Flight DEN-ZRH", "", "ZRH", "ZRH"),                                    # or beside "Flight"
     ("DEN to ZRH", "Denver International Airport (DEN)", "ZRH", "ZRH"),      # "to" between them, at an airport
 ])
 def test_each_form_of_a_flight_on_the_calendar_names_its_destination(title, spot, name, at):
@@ -547,14 +560,17 @@ def test_each_form_of_a_flight_on_the_calendar_names_its_destination(title, spot
     ("Seminar: the path to Zurich", "Room 4"),
     ("Flight to Smallville (ZZ 1)", ""),                        # a town no table here knows
     ("Flight to Portland (AS 12)", ""),                         # two cities far apart share the name: not guessed
+    ("Flight to San Jose (UA 1)", ""),
+    ("Flight to Barcelona (UA 1)", ""),
     ("FAQ - DEN", ""),                                          # one code is no flight
     ("MAR-JUL budget", ""),                                     # two months that are also two airports' codes
     ("MST to MDT", ""),
     ("Lunch", "Denver DEN"),                                    # at an airport, going nowhere
     ("Walk to Boston Common", "BUS station"),                   # a code's letters inside a location are no airport
+    ("Welcome to Boston", "Room 4 (LAB)"),                      # three capitals that are no airport's code
 ])
 def test_what_is_no_flight_or_cannot_be_placed_leaves_the_line_at_home(title, spot):
-    assert K.flight_to(flight(title, 17, spot)) is None
+    assert K.flight_to(flight(title, 17, spot)) == (() if title.startswith("Flight") else None)  # a flight or none
     st = phone_at(state(w=two_places()), FLY)
     day = {"todays_events": [flight(title, 17, spot)]}
     assert place(FLY, st, briefing=day)["home"]
@@ -576,6 +592,17 @@ def test_a_day_trip_holds_its_place_until_the_flight_home_leaves_and_a_flight_ho
     assert away["label"] == "near Lisbon" and away["ask"]  # still away that morning: as on any day of the trip
     connection = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("ORD \u2192 ZRH", 15)]}
     assert place(FLY, st, briefing=connection)["label"] == "ZRH"  # the day's last flight
+    connection["todays_events"].reverse()
+    assert place(FLY, st, briefing=connection)["label"] == "ZRH"  # by its time, whatever the list's order
+    for first, last in (("Flight to Chicago (UA 1)", "Flight to Smallville (ZZ 431)"),
+                        ("Flight to Salt Lake City (DL 1)", "DL 2 to Smallville"),
+                        ("Flight to San Francisco (UA 1)", "Flight to Portland (AS 2)")):
+        hub = {"todays_events": [flight(first, 9), flight(last, 15, "Terminal 2 (ORD)")]}
+        assert K.flight_to(flight(first, 9)) and K.flight_to(flight(last, 15, "Terminal 2 (ORD)")) == ()
+        assert place(FLY, st, briefing=hub)["home"]  # the last flight cannot be placed: where he changes planes is no destination
+        assert line(FLY, st, briefing=hub) == "Dry today, high 55°"
+    ride = {"todays_events": [flight("Flight to Chicago (UA 1)", 9), flight("Car to the hotel", 15, "Midway Airport")]}
+    assert place(FLY, st, briefing=ride)["label"] == "Chicago"  # an event at an airport that is no flight changes nothing
 
 
 def test_a_trip_block_turns_the_line_to_its_place_on_the_day_it_starts_and_not_the_day_before():
@@ -589,11 +616,20 @@ def test_a_trip_block_turns_the_line_to_its_place_on_the_day_it_starts_and_not_t
     second = FLY + 86400
     assert place(second, phone_at(state(), second), TRIP, briefing=day)["home"]  # a later day, the phone at home: home
     assert place(second, state(), TRIP, briefing=day)["label"] == "Boston"  # with no place from the phone: the trip's
+    hop = {"todays_events": [block, flight("Flight to Chicago (UA 1)", 9, day=1)]}
+    assert place(second, state(), TRIP, briefing=hop)["label"] == "Chicago"  # a flight that day comes before the block
     ahead = {**F.all_day("Conference trip", first + timedelta(days=1), 3), "location": {"displayName": "Boston"}}
     tomorrow = {"tomorrows_events": [ahead]}
     assert tile(FLY, st, briefing=tomorrow) == {"line": "Dry today, high 55°", "ask": ""}  # the day before: home's
     st = phone_at(state(w=weather(second, 61, 6.0, rows=[(61, 6)] * 15, place=boston)), second)
     assert line(second, st, TRIP, briefing=tomorrow) == "Boston: rain all day"  # on the day, from a briefing a day old
+    for title, spot in (("Workshop", "Hall 2, Boston, MA"), ("Team trip to Boston", ""), ("Away in Boston", ""),
+                        ("Boston trip", ""), ("Travel: Boston", ""), ("Workshop at Boston", "Room 4")):
+        named = {**F.all_day(title, first, 3), "location": {"displayName": spot}}
+        assert line(FLY, phone_at(state(w=w), FLY), TRIP, briefing={"todays_events": [named]}) == "Boston: rain all day", title
+    for title in ("Conference trip", "Away", "Easter trip", "Trip to Smallville"):  # no town, or a zone's city that is no town
+        bare = {"todays_events": [F.all_day(title, first, 3)]}
+        assert place(FLY, phone_at(state(), FLY), TRIP, briefing=bare)["home"], title
     near = {**block, "location": {"displayName": "Denver"}}
     assert place(FLY, phone_at(state(), FLY), TRIP, briefing={"todays_events": [near]})["home"]  # a block at home: no destination
 
@@ -867,6 +903,9 @@ def test_the_cli_sets_the_mode_the_place_and_the_units_and_shows_the_line(privat
     assert shown["sky"] == "weather" and shown["temp"] == "C" and shown["place"]["tz"] == "America/Denver"
     assert shown["weather"] is None and "scenery" not in shown and "still" not in shown
     K._write_json(K.CACHE_FILE, weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
+    assert K.main(["show"]) == 0
+    assert json.loads(capsys.readouterr().out)["weather"] == [
+        {"place": "40.0,-105.3", "read_at": NOON - 600, "tried_at": NOON - 600}]  # each place kept, by its key
     assert K.main(["tile"]) == 0
     assert json.loads(capsys.readouterr().out) == {"line": "Rain until 3 pm", "ask": ""}
     assert K.main(["place", "--lat", "100", "--lon", "1"]) == 1
