@@ -1319,6 +1319,7 @@ _chatbot.bind(
 from preprocessor.chatbot.staged_claims import (  # noqa: E402,F401
     STAGED_ACTION_FILES, _plugin_card_files, CALENDAR_ACTION_FILES, SCHEDULE_ACTION_FILES,
     CHANNEL_ACTION_FILES, PUBLISH_ACTION_FILES, GOOGLE_SIGNIN_ACTION_FILES, BROWSER_ACTION_FILES,
+    TEAMS_ACTION_FILES,
     PLUGIN_ACTION_FILES, STAGED_ROUTING_KEYS, _event_claims_dir, _read_claim,
     _claim_across_devices, _staged_name, _staged_tokens, _staged_exists, _token_route,
     _claim_staged_file, _release_claim, _staged_actions_from, _route_from, _claim_event_actions,
@@ -2319,6 +2320,16 @@ from preprocessor.chatbot.transcripts import (  # noqa: E402,F401
 )
 
 
+# ── preprocessor/chatbot/teams_cards.py ───────────────────────────────────
+# The Teams message card and its Send and Cancel presses.
+from preprocessor.chatbot import teams_cards as _teams_cards_part  # noqa: E402
+_chatbot.bind(_teams_cards_part, FRONTEND=FRONTEND, SCRIPT_DIR=SCRIPT_DIR)
+from preprocessor.chatbot.teams_cards import (  # noqa: E402,F401
+    _teams_json, _teams_send_chat, _post_teams_card, _run_teams_send, handle_approve_teams_chat,
+    handle_cancel_teams_chat,
+)
+
+
 # ── Bound: preprocessor/chatbot/plugin_cards.py ───────────────────────────
 # Plugin, publish and browser cards, and the pending-events poller: bound here, once the bot has made each name it reads.
 _chatbot.bind(
@@ -2328,6 +2339,7 @@ _chatbot.bind(
     FRONTEND=FRONTEND, GOOGLE_SIGNIN_ACTION_FILES=GOOGLE_SIGNIN_ACTION_FILES,
     PLUGIN_ACTION_FILES=PLUGIN_ACTION_FILES, PUBLISH_ACTION_FILES=PUBLISH_ACTION_FILES,
     SCHEDULE_ACTION_FILES=SCHEDULE_ACTION_FILES, SCRIPT_DIR=SCRIPT_DIR,
+    TEAMS_ACTION_FILES=TEAMS_ACTION_FILES,
     _cards_in_thread=_cards_in_thread, _claim_event_actions=_claim_event_actions,
     _deliver_confirmation=_deliver_confirmation, _post_staged_action=_post_staged_action,
     _recover_abandoned_claims=_recover_abandoned_claims, transcripts_tick=transcripts_tick,

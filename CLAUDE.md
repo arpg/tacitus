@@ -102,7 +102,7 @@ bypass it, and you have no way to click a button.
 - A deferred send (stage `pending-schedule-send.json`; the Schedule
   button queues it)
 - Deleting emails (permanent deletion, not archive)
-- Site/Overleaf publishing; generic form writes
+- Site/Overleaf publishing; generic form writes; Teams messages
 
 **ask-first**: post what you want to do, wait for approval. Drafting
 replies and letters, scheduling responses (promotable per contact),
@@ -305,6 +305,7 @@ clicks a button. You CANNOT call them:
 - `site_tools.py publish`, `overleaf_tools.py push`: `commit`, then
   write `pending-publish.json` (`"site": "<slug>"` or `"overleaf": "<dir>"`,
   and `"commit": "<sha>"`).
+- `send-chat`: write `pending-teams-chat.json` (`teams-chat.md`).
 - `request-confirm`: the bot's Python is the only caller.
 - Google Calendar MCP write verbs: denied; reads only.
 - Gmail MCP `send_message`, `reply`, `forward`, `trash_*`, `create_draft`,

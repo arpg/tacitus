@@ -75,7 +75,7 @@ STYLE_RULES = house_style()
 # each guide is one workflow in full, in this order.
 TOPIC_DIR = Path(__file__).resolve().parent.parent / "docs" / "ea"
 TOPIC_FILES = {
-    "drafting": ["drafting-voice.md"],
+    "drafting": ["drafting-voice.md", "teams-chat.md"],
     "scheduling": ["scheduling.md"],
     # A question about the calendar reads the same guide and nothing else
     # of the scheduling module (see MODULE_PATTERNS["calendar"]).

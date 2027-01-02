@@ -40,7 +40,7 @@ ACTIONS = {
     "event": "Create meeting", "event_update": "Move meeting", "event_delete": "Delete meeting",
     "publish": "Publish", "signin": "Sign in", "close": "Looks done", "closed": "Done for you",
     "replies": "Reply owed", "room": "Pick a room", "invite": "Answer an invite",
-    "invite_offer": "Send an invite",
+    "invite_offer": "Send an invite", "teams_chat": "Send Teams message",
     "letter_ask": "Letter request", "letter": "Letter",
     "case_ask": "Work request", "case": "Work",
     "transcript": "Meeting transcript",
@@ -50,7 +50,7 @@ ACTIONS = {
 # Home and the item registry import it, and the app reads `locked` on each
 # card it is handed (lock) and keeps no list of kinds.
 GATED = frozenset({"send", "bulk", "schedule", "event", "event_update", "event_delete",
-                   "plugin", "publish", "browser", "signin"})
+                   "plugin", "publish", "browser", "signin", "teams_chat"})
 
 
 def lock(card: Any) -> Any:

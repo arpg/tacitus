@@ -34,6 +34,7 @@ Bash(python3 *graph_actions.py update-event *)
 Bash(python3 *graph_actions.py delete-event *)
 Bash(python3 *graph_actions.py schedule-send *)
 Bash(python3 *graph_actions.py request-confirm *)
+Bash(python3 *graph_actions.py send-chat *)
 Bash(*graph_actions.py send-draft *)
 Bash(*graph_actions.py send-gmail-draft *)
 Bash(*graph_actions.py create-event *)
@@ -41,6 +42,7 @@ Bash(*graph_actions.py update-event *)
 Bash(*graph_actions.py delete-event *)
 Bash(*graph_actions.py schedule-send *)
 Bash(*graph_actions.py request-confirm *)
+Bash(*graph_actions.py send-chat *)
 
 # --- The other gated CLI verbs (mail_mediation.GATED) ----------------
 # mail_mediation._config_enabled() returns False on ANY exception reading

@@ -357,7 +357,10 @@ delegated `Chat.Read` permission with consent. Your tenant admin adds
 `Chat.Read` to the app registration and grants consent. No new sign-in is
 needed after that. The cached sign-in gets a chat token silently.
 `Chat.Read` is requested on its own, never with the mail scopes. A missing
-consent only leaves Teams empty. A tenant that blocks `Chat.Read` can use
+consent only leaves Teams empty. To let the Send button on a Teams message
+work, add the delegated `Chat.ReadWrite` permission the same way. It also is
+requested on its own, and nothing sends without your press. With the Graph
+gate on, Teams is read-only. A tenant that blocks `Chat.Read` can use
 the teams-dms owner plugin instead (docs/plugins.md). The plugin wins when
 it is installed. Your keep list and your rules for people hold for Teams
 chats from either source (docs/remote-llm.md, "Teams chats"). Graph gives

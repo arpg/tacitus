@@ -44,6 +44,7 @@ CARD = {
     "approve_send": "send", "approve_schedule_send": "send",
     "approve_event": "send", "approve_event_update": "send", "approve_event_delete": "send",
     "approve_publish": "send", "plugin_card_approve": "send", "approve_browser": "send",
+    "approve_teams_chat": "send", "cancel_teams_chat": "cancel",
     "outlook_signin_start": "send", "model_signin_start": "send",
     "cancel_send": "cancel", "cancel_schedule_send": "cancel",
     "cancel_event": "cancel", "cancel_event_update": "cancel", "cancel_event_delete": "cancel",

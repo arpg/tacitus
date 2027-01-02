@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -3627,6 +3628,81 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
                     "email": email, "members": members, "messages": messages,
                     **({"messages_error": error} if error else {})})
     return out
+
+
+# Asked for alone, like CHAT_READ_SCOPES: an app without this consent keeps
+# its mail and its chat reads, and only a Teams send says "not available".
+CHAT_WRITE_SCOPES = ["https://graph.microsoft.com/Chat.ReadWrite"]
+TEAMS_TEXT_MAX = 20_000  # characters; Microsoft refuses a message over about 28 KB
+
+
+class TeamsSendUnavailable(RuntimeError):
+    """This install cannot send a Teams message; the words say why."""
+
+
+def _chat_write_token() -> str:
+    # shortcut: the Graph gate only reads chats, so a gated install cannot
+    # send; give the gate a chat write of its own when one needs it.
+    if _gate.on():
+        raise TeamsSendUnavailable("the Graph gate is on, and it only reads Teams chats")
+    try:
+        accounts = _app.get_accounts()
+        result = _app.acquire_token_silent(CHAT_WRITE_SCOPES, account=accounts[0]) if accounts else None
+    except Exception:
+        result = None
+    if not result or "access_token" not in result:
+        raise TeamsSendUnavailable("the app has no Chat.ReadWrite consent "
+                                   "(docs/AUTHENTICATION.md, Teams chats)")
+    _save_cache(_cache)
+    return result["access_token"]
+
+
+def _chat_path(chat_id: str) -> str:
+    if not re.fullmatch(r"19:[A-Za-z0-9._@-]+", chat_id or ""):
+        raise ValueError("that is not the id of a Teams chat")
+    return f"/chats/{chat_id}"
+
+
+def teams_subject(chat_id: str, email: str, message: str) -> str:
+    """What a Teams approval is bound to: the chat or the person, and the text."""
+    return f"{chat_id or email.lower()}#{hashlib.sha256(message.encode()).hexdigest()}"
+
+
+def teams_chat_people(chat_id: str) -> list[str]:
+    """The other people in a chat as Microsoft names them, for the Send card."""
+    token = _chat_write_token()
+    me = _decode_jwt_payload(token).get("oid", "")
+    members = list(_chat_items(_chat_path(chat_id) + "/members", token, {}))
+    return [f"{m.get('displayName') or 'Unknown'} ({m.get('email') or 'no address'})"
+            for m in members if not me or m.get("userId") != me]
+
+
+def _chat_post(path: str, token: str, payload: dict) -> dict:
+    resp = _direct("POST", _check_endpoint(f"{GRAPH_URL}{path}"), json=payload, timeout=30,
+                   headers={"Authorization": f"Bearer {token}"})
+    resp.raise_for_status()
+    return resp.json() or {}
+
+
+def send_teams_message(chat_id: str, email: str, message: str,
+                       confirm_token: Optional[str] = None) -> dict:
+    """Send one plain-text Teams message as the user, in `chat_id` or in the
+    1:1 chat with `email` (Microsoft returns the one that exists, or makes
+    it). Button-required: the approval is bound to teams_subject. Never sent
+    twice: a request with no answer raises, and the caller says so."""
+    if not _validate_library_token(confirm_token, "chat", teams_subject(chat_id, email, message)):
+        return {"status": "blocked", "error": "A Teams message needs the user's press on its Send button."}
+    token = _chat_write_token()
+    if not chat_id:
+        def member(user):
+            return {"@odata.type": "#microsoft.graph.aadUserConversationMember", "roles": ["owner"],
+                    "user@odata.bind": f"{GRAPH_URL}/users('{user}')"}
+        me = _decode_jwt_payload(token).get("oid", "")
+        chat_id = _chat_post("/chats", token, {
+            "chatType": "oneOnOne", "members": [member(me), member(email)]}).get("id", "")
+    sent = _chat_post(_chat_path(chat_id) + "/messages", token,
+                      {"body": {"contentType": "text", "content": message}})
+    return {"status": "sent", "message_id": sent.get("id", ""), "chat_id": chat_id}
 
 
 # -------------------------------------------------------------------

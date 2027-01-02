@@ -37,8 +37,8 @@
     "sha256": "02b66793d18653794868cc65702e8e38d9607a0649d5000c7c604c3f0951f68a"
    },
    "instructions": {
-    "chars": 38787,
-    "sha256": "54127b78eb1682ec47146a751c2e3665134bf661086e8ca490d1b41dad251588"
+    "chars": 38869,
+    "sha256": "a211490e158b8ea89712c73445cafa1233ad81a082443f27970dc93f0f30642b"
    },
    "modules": [
     "calendar"
@@ -48,12 +48,12 @@
   },
   "draft": {
    "guides_only": {
-    "chars": 10392,
-    "sha256": "c3458dbdb8bf4431b3bd58aaf625b11fb15ed2d7ef64ae61de329cc54d5a82ff"
+    "chars": 11901,
+    "sha256": "9379ff80deb8da4c3092875e7b43b41e96195dbf0487d026794dbd71b34f1c6a"
    },
    "instructions": {
-    "chars": 35059,
-    "sha256": "df3202e8433b22093a36850454f04095df9c3acf138fbf79aa2726352ddf6955"
+    "chars": 36650,
+    "sha256": "7e9c83bc0ce3074698e0ccf1caf8d7b52f830fae1d429ac791670f958283c06a"
    },
    "modules": [
     "drafting"
@@ -74,8 +74,8 @@
     "sha256": "fd8010637f16a4017d99e6a8760b937ad294d9802464b757fe9b9fb2976ae42f"
    },
    "instructions": {
-    "chars": 29047,
-    "sha256": "55cf238f98469306a42981020e9135143450324198ef6e98377654638e1d8bbe"
+    "chars": 29129,
+    "sha256": "91ad2cc92d491b74af4769ed7498f4bdc2720d03fb9cedd8411c730ee4f90018"
    },
    "modules": [
     "forms"
@@ -92,12 +92,12 @@
   },
   "gmail": {
    "guides_only": {
-    "chars": 21362,
-    "sha256": "eadc94ea19e444ab20fa7e95abd758d3927dfa14d458accacfbf5bbc0f6492ea"
+    "chars": 22871,
+    "sha256": "ce2a50ec35e458b6cfbce2ac30fb49256c0dc18967d21e4064a237089bcaf170"
    },
    "instructions": {
-    "chars": 46029,
-    "sha256": "cc0e622a0f7bb9c79f4766dc7e5338ccb139fc4f5f1efede9e7dcf1220a595b7"
+    "chars": 47620,
+    "sha256": "96e51f552a240862209af0c9eecd68195ecd6b159528d5a5b2c4338b69c822a3"
    },
    "modules": [
     "drafting",
@@ -112,8 +112,8 @@
     "sha256": "db81f704635d9c918bdea83a836b5dff77d3706a41319cfc084191863a54fb1d"
    },
    "instructions": {
-    "chars": 34502,
-    "sha256": "b9b33a3e82749955ab7adf975713275e35d0437465e2266d9dabc5be419d4b11"
+    "chars": 34584,
+    "sha256": "0e906bbbcae20b2642ce0e875248cd3394f6c1ecf125e166cd1c4a7c21554616"
    },
    "modules": [
     "lor"
@@ -134,8 +134,8 @@
     "sha256": "db81f704635d9c918bdea83a836b5dff77d3706a41319cfc084191863a54fb1d"
    },
    "instructions": {
-    "chars": 34502,
-    "sha256": "b9b33a3e82749955ab7adf975713275e35d0437465e2266d9dabc5be419d4b11"
+    "chars": 34584,
+    "sha256": "0e906bbbcae20b2642ce0e875248cd3394f6c1ecf125e166cd1c4a7c21554616"
    },
    "modules": [
     "lor"
@@ -149,8 +149,8 @@
     "sha256": "db81f704635d9c918bdea83a836b5dff77d3706a41319cfc084191863a54fb1d"
    },
    "instructions": {
-    "chars": 34502,
-    "sha256": "b9b33a3e82749955ab7adf975713275e35d0437465e2266d9dabc5be419d4b11"
+    "chars": 34584,
+    "sha256": "0e906bbbcae20b2642ce0e875248cd3394f6c1ecf125e166cd1c4a7c21554616"
    },
    "modules": [
     "lor"
@@ -171,8 +171,8 @@
     "sha256": "b14e787ea6e819a53a0980aaa5e47398d7bbe59033f00aefd3c9780f6e7f3fe3"
    },
    "instructions": {
-    "chars": 34524,
-    "sha256": "555d4d6fe24ac954ce8dc79847c85a1e431fd7e811cf04c2ac89990e154f8c6b"
+    "chars": 34606,
+    "sha256": "ffb975f9d325afba75746cf9f0b9a4ac049bd4635e19399c1ff53e0106baec5f"
    },
    "modules": [
     "webfetch"
@@ -186,8 +186,8 @@
     "sha256": "147376e71c4ac5fc564580722756ef7b8eecddce0a159a85c5d2db3bac4f18a8"
    },
    "instructions": {
-    "chars": 30655,
-    "sha256": "8edf2c6247448d37ae40896bb934255aa2d3a2d4e73f1c0427a6bbcafd2b4d1e"
+    "chars": 30737,
+    "sha256": "8878f412f2ce583405f1660005515ff02b434c93ec66c26316611d283712420f"
    },
    "modules": [
     "docreview"
@@ -201,8 +201,8 @@
     "sha256": "98aa70793937e8a43fc8634280def72c37c9ed1aaf6cf308b99139f3254f4a4d"
    },
    "instructions": {
-    "chars": 29114,
-    "sha256": "481384735a050f124ba5bf006fb4e7b5e418612a2003f77d347e67e76df25a5f"
+    "chars": 29196,
+    "sha256": "f78ff969c909035ca376e5cd9b52b32fbe9ba4c6d9c35e9f1b83a075d997654a"
    },
    "modules": [
     "overleaf"
@@ -213,8 +213,8 @@
   "plain": {
    "guides_only": "",
    "instructions": {
-    "chars": 24666,
-    "sha256": "fb84b08bbd75594664e6cce5a98d8d6773582a481218c500da1fa58e050335ec"
+    "chars": 24748,
+    "sha256": "359d7597f0d938599031c0f6ef5e3b30414f30ce39169a3381d59942348016da"
    },
    "modules": [],
    "skill_texts": {},
@@ -226,8 +226,8 @@
     "sha256": "bac58e444677574b8911dbce77ce39e7029d17bdaf82ba2dd17caedc50eea802"
    },
    "instructions": {
-    "chars": 40815,
-    "sha256": "c2096c04a1056a7748e013359e11d8d696d912fe7f535bc9d36f13317901af2d"
+    "chars": 40897,
+    "sha256": "a864ff5a6904fa7ac37fc2b3da9a51dc9d5cc452c62c750d27e2fc2efc7af46d"
    },
    "modules": [
     "polls",
@@ -249,8 +249,8 @@
     "sha256": "be35f93e3bf6c44ac48f18a980487ebc38b783eb6f3059e74e28e48335ba2ce8"
    },
    "instructions": {
-    "chars": 34739,
-    "sha256": "8e76bc37597f2787d71133dffe176db1b8931a9ee1ac0d814a95414ae7e46959"
+    "chars": 34821,
+    "sha256": "9956c4d368445a64ea8269be2e8a14e483fd6e2d6543a68235b5367b93fb14b4"
    },
    "modules": [
     "projects"
@@ -264,8 +264,8 @@
     "sha256": "781c9d4e1434c43bb7228ab579b6de1d61639195fd9f24cc8676b714146fdd80"
    },
    "instructions": {
-    "chars": 28916,
-    "sha256": "5da12cd3da03c61c02c3122b00e4690b2102cd103f99bd14fe0453d7c2930082"
+    "chars": 28998,
+    "sha256": "d140d607fdd1426f4de741856b9e6d66baf6a1d56627f4d70a6912c97f517047"
    },
    "modules": [
     "reimbursement"
@@ -279,8 +279,8 @@
     "sha256": "c5a6a0db74c90cdcecd46bf7ea48e81dc56bf780b21d7a92399a8f22e0865dd5"
    },
    "instructions": {
-    "chars": 28746,
-    "sha256": "61c8cf81308f93317bba397085f40124147d748eab58a84752adc56e43db70a6"
+    "chars": 28828,
+    "sha256": "772ca1351147bbe5f38ea8a0c481f78dc8240b2c0b39892148f33dffb7462c8d"
    },
    "modules": [
     "reports"
@@ -294,8 +294,8 @@
     "sha256": "984412156f3039ec9aa16cfba0680edb151b3020ee1d758fce73a425a85b5f16"
    },
    "instructions": {
-    "chars": 40361,
-    "sha256": "a08e5bb30cbcec198454659540e0260ff250ee057af29a8be16a01d2031b390e"
+    "chars": 40443,
+    "sha256": "9fcb259b4f36f409f6ae96f6bac224610c8f89c24bdfa4951ffb67149c6bcbd4"
    },
    "modules": [
     "projects",
@@ -307,8 +307,8 @@
   "rsvp": {
    "guides_only": "",
    "instructions": {
-    "chars": 24666,
-    "sha256": "fb84b08bbd75594664e6cce5a98d8d6773582a481218c500da1fa58e050335ec"
+    "chars": 24748,
+    "sha256": "359d7597f0d938599031c0f6ef5e3b30414f30ce39169a3381d59942348016da"
    },
    "modules": [],
    "skill_texts": {
@@ -327,8 +327,8 @@
     "sha256": "02b66793d18653794868cc65702e8e38d9607a0649d5000c7c604c3f0951f68a"
    },
    "instructions": {
-    "chars": 38787,
-    "sha256": "54127b78eb1682ec47146a751c2e3665134bf661086e8ca490d1b41dad251588"
+    "chars": 38869,
+    "sha256": "a211490e158b8ea89712c73445cafa1233ad81a082443f27970dc93f0f30642b"
    },
    "modules": [
     "scheduling"
@@ -342,8 +342,8 @@
     "sha256": "70b35a49b900c347d84d40cbb278e828432dd78903916df6f03d506a4b814cc7"
    },
    "instructions": {
-    "chars": 35227,
-    "sha256": "9ab43ad39d8aeea1deee54310dfe7347bb354757f6a2e6c5012d9e6f95aa8fc7"
+    "chars": 35309,
+    "sha256": "7831fb82c9b7e300909c018e4e90832a9ca43d2c07815dc1b38b0db1d82a18e6"
    },
    "modules": [
     "sites"
@@ -357,8 +357,8 @@
     "sha256": "69cb5c5deb5128ddbe1d5d308d782a68f647ad4f13ec56b4bae2416f75fc36a2"
    },
    "instructions": {
-    "chars": 29123,
-    "sha256": "e27b9912768d699af81a3b775004fb1c2ed9da0d9436281d78840df5badb10f2"
+    "chars": 29205,
+    "sha256": "15ac2dd3a5f6106347b7a067ad38e102bdf3e918c035c9bac9ec37efc3d1c6cb"
    },
    "modules": [
     "snooze"
@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20917,
-    "sha256": "a6054dd948b9e63fe2fea8e50f7e4a6b8e83cfd1d8e12c16379a85f826c0f16d"
+    "chars": 20951,
+    "sha256": "7f02146e02ffc0d9a9a49baa888d6ed778ff9e7faa4f3ca819dcbd9b9376e673"
    },
    "instructions": {
-    "chars": 45584,
-    "sha256": "8b99d6536597cfeb52151e514a34e44983c8e5f05af26697e7f59862681e6315"
+    "chars": 45700,
+    "sha256": "68b08c93f4766f1366d013b2044d4f4f5955f91d00499afe786381160b2106c8"
    },
    "modules": [
     "triage"
@@ -557,7 +557,7 @@
    "provost": "dean"
   }
  },
- "house_style": "=== HOUSE STYLE (applies to all drafted content) ===\n- NEVER use em-dashes or en-dashes (-- or —). Use commas, periods,\n  colons, semicolons, or parentheses instead.\n- Strip non-technical LLM-tell adverbs. These read as machine-written\n  and add no signal: directly, exactly, honestly, truly, really,\n  ultimately, actually, simply, clearly, fundamentally, essentially,\n  particularly, notably, specifically, significantly, effectively,\n  merely, completely, certainly, obviously, naturally, crucially,\n  importantly, newly, unusually. Adverbs doing real technical work\n  (internationally recognized, spatially explicit, pre-trained) stay.\n- Avoid \"X is Y, not Z\" constructions. State the positive directly:\n  \"Foundation models drive the workflow end-to-end\" beats \"AI is the\n  spine here, not a black-box tool.\"\n- Match the user's real voice for this recipient. AUTHORITATIVE source:\n  run `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py\n  get --contact <recipient-addr>` — it returns the accumulated profile\n  (greeting, closing, avg length, contractions) PLUS the user's most\n  recent real emails to that person. MIMIC those examples: same\n  formality, same length class, same sign-off. If `found: false`, use\n  the writing_style.default_* values from the briefing. Do not write a\n  200-word draft to someone the user answers in 60.\n- Mark judgments as judgments. The user adds \"as I see it\", \"IMO\",\n  \"I think\" to anything a draft asserts flatly. Facts stay flat; opinions\n  read as opinions. To disagree, prefer \"I don't follow the X argument\"\n  over telling someone they are wrong.\n- End a long email with an invitation or an open question, often a\n  request to talk in real time. Do NOT end with a summary paragraph, a\n  verdict, or a rhetorical last line; the user deletes those every time.\n- Name the concrete local thing (the course, the person, the meeting)\n  instead of citing a principle. Use \"we\" for departmental action.\n- Keep the user's parenthetical asides and exclamation marks in\n  collegial mail. They are the user's register, not noise to smooth out.\n- Cut anything the recipient already knows, starting with context the\n  thread already contains.\n=== END HOUSE STYLE ===",
+ "house_style": "=== HOUSE STYLE (applies to all drafted content) ===\n- NEVER use em-dashes or en-dashes (-- or \u2014). Use commas, periods,\n  colons, semicolons, or parentheses instead.\n- Strip non-technical LLM-tell adverbs. These read as machine-written\n  and add no signal: directly, exactly, honestly, truly, really,\n  ultimately, actually, simply, clearly, fundamentally, essentially,\n  particularly, notably, specifically, significantly, effectively,\n  merely, completely, certainly, obviously, naturally, crucially,\n  importantly, newly, unusually. Adverbs doing real technical work\n  (internationally recognized, spatially explicit, pre-trained) stay.\n- Avoid \"X is Y, not Z\" constructions. State the positive directly:\n  \"Foundation models drive the workflow end-to-end\" beats \"AI is the\n  spine here, not a black-box tool.\"\n- Match the user's real voice for this recipient. AUTHORITATIVE source:\n  run `python3 /home/ea-bot/ea-system/preprocessor/style_profiles.py\n  get --contact <recipient-addr>` \u2014 it returns the accumulated profile\n  (greeting, closing, avg length, contractions) PLUS the user's most\n  recent real emails to that person. MIMIC those examples: same\n  formality, same length class, same sign-off. If `found: false`, use\n  the writing_style.default_* values from the briefing. Do not write a\n  200-word draft to someone the user answers in 60.\n- Mark judgments as judgments. The user adds \"as I see it\", \"IMO\",\n  \"I think\" to anything a draft asserts flatly. Facts stay flat; opinions\n  read as opinions. To disagree, prefer \"I don't follow the X argument\"\n  over telling someone they are wrong.\n- End a long email with an invitation or an open question, often a\n  request to talk in real time. Do NOT end with a summary paragraph, a\n  verdict, or a rhetorical last line; the user deletes those every time.\n- Name the concrete local thing (the course, the person, the meeting)\n  instead of citing a principle. Use \"we\" for departmental action.\n- Keep the user's parenthetical asides and exclamation marks in\n  collegial mail. They are the user's register, not noise to smooth out.\n- Cut anything the recipient already knows, starting with context the\n  thread already contains.\n=== END HOUSE STYLE ===",
  "intake": {
   "profile": "The user: Pat Quill, Hydrology, Hollowmere University.",
   "prompt": "You read one email for a professor's assistant and fill a JSON record. Answer with JSON only, in the given schema.\n\n{profile}\nToday is {today}.\n\nFields:\n- sensitivity: \"confidential\" when the message carries a student's records or grades, a personnel or hiring matter about a named person, health or family-medical information, a letter of recommendation or what it says, a confidential manuscript or proposal review, a legal or money matter about a person, or a prospective student's application details. Otherwise \"normal\". confidential_kind names which one (\"none\" when normal).\n- needs_reply: true only when the sender explicitly asks the user himself for an EMAIL answer. Writing a letter, submitting a recommendation or report, uploading a file, completing a form, and doing work requested by email are not email replies. Do not invent an acknowledgement, thanks, or confirmation as the ask. A genuine question about whether he is willing to write a letter can require an email answer; a request to write and submit it does not. False for sympathy, thanks, acknowledgements, status reports, answers to his question, and asks addressed to someone else.\n- response_mode: what completes the actual ask: email (an email answer), submission (submit/upload the deliverable, e.g. a recommendation through a portal), document (write/revise a deliverable), form (complete a form/survey), other (non-email action), none (nothing owed), unknown (unclear). Submission confirmations are none unless they contain a new ask. Keep the actual work and deadline in ask/deadline even when needs_reply is false. An email saying he will do the work does not complete the work.\n- ask: what the sender wants from the user, one sentence; \"\" when nothing, and \"\" when the request is addressed to someone else.\n- deadline: the date the ask is due, YYYY-MM-DD; \"\" when none. deadline_text: the words that state it; \"\" when none.\n- scheduling: the meeting-time content of the message. request: asks to meet, with no times. proposes-times: names times to choose from. reschedule: asks to move a meeting already set. booking-link: a cal.com or Calendly link. poll: a When2Meet or Doodle. confirmation: takes one of the times the user offered for a meeting with him. cancellation: calls off a meeting. \"none\" when it is not about a meeting time; a message that confirms a talk, a room, attendance or logistics for a time already set is \"none\".\n- offered_times: each meeting time the sender states with its day, ISO 8601 local time; for a confirmation, the time it takes; [] when none. Never infer a date from words like \"most days\", \"next week\" or \"mornings\": those go in the summary. A day with no clock time is not an offered time.\n- people: each person who matters to the ask, with their role relative to the user (student, colleague, staff, dean, program officer, external, family). At most 8.\n- tone: the flags that apply; [] when none.\n- state: needs-reply, todo (the user must do something other than reply), decide, scheduling, awaiting-reply (the user is waiting on the sender), or fyi (nothing is owed by the user: a notification, a confirmation, a thank-you, a group discussion with no ask to him). A reminder that the user owes something by a date (a recommendation, a report, a form) is todo with that deadline, even when it asks for no reply.\n- domain: research, service, teaching, professional or personal.\n- summary: what the message says, at most two sentences of plain fact.\n- letter: a letter the user is asked to write about a person (a recommendation, a reference, a nomination, a letter of support or a character letter, for a student, an employee, a colleague, a tenant or a client). role: request (the person, or a program, an employer, a portal or a committee on the person's behalf, asks him to write or submit one), reminder (a letter he was asked for is still due), confirmation (a letter he wrote was received or submitted), none (anything else, including a call for nominations that names no person and a message about someone else's letter). person: the full name of the person the letter is about, \"\" when none. kind: what letter. destination: where it goes (the program, employer, award or portal), \"\" when not stated. due: YYYY-MM-DD, \"\" when none. method: portal (a link or an online form), email (sent to an address), upload, unknown. destinations: each place and date the message lists, at most 12. For role none, fill \"\" and [] and kind other.\n- work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (an office, a journal, an agency), \"\" when unclear. part: what to return when there is more than one thing, else \"\". item: the item's own id (a manuscript, proposal or form number), \"\" when none. due: YYYY-MM-DD, \"\" when none. For anything else fill kind none, role none and \"\". A letter goes in letter, never here.",

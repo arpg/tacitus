@@ -29,8 +29,8 @@ log = logging.getLogger("ea-chat-bot")
 BOUND = (
     "BROWSER_ACTION_FILES", "CALENDAR_ACTION_FILES", "CHANNEL_ACTION_FILES", "CHANNEL_ID",
     "EA_DIR", "FRONTEND", "GOOGLE_SIGNIN_ACTION_FILES", "PLUGIN_ACTION_FILES",
-    "PUBLISH_ACTION_FILES", "SCHEDULE_ACTION_FILES", "SCRIPT_DIR", "_cards_in_thread",
-    "_claim_event_actions", "_deliver_confirmation", "_post_staged_action",
+    "PUBLISH_ACTION_FILES", "SCHEDULE_ACTION_FILES", "SCRIPT_DIR", "TEAMS_ACTION_FILES",
+    "_cards_in_thread", "_claim_event_actions", "_deliver_confirmation", "_post_staged_action",
     "_recover_abandoned_claims", "transcripts_tick",
 )
 BROWSER_ACTION_FILES = None
@@ -44,6 +44,7 @@ PLUGIN_ACTION_FILES = None
 PUBLISH_ACTION_FILES = None
 SCHEDULE_ACTION_FILES = None
 SCRIPT_DIR = None
+TEAMS_ACTION_FILES = None
 _cards_in_thread = None
 _claim_event_actions = None
 _deliver_confirmation = None
@@ -477,7 +478,7 @@ def _pending_events_poller():
     scheduled run, and a card staged during it goes into the thread of the
     post that run made (_scheduled_post_for). Only a genuinely orphaned
     file lands at the channel root."""
-    swept = (CALENDAR_ACTION_FILES + SCHEDULE_ACTION_FILES + CHANNEL_ACTION_FILES
+    swept = (TEAMS_ACTION_FILES + CALENDAR_ACTION_FILES + SCHEDULE_ACTION_FILES + CHANNEL_ACTION_FILES
              + PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)
     threads_runs = _run_posts_recorded()
     while True:

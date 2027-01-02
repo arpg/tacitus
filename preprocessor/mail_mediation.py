@@ -257,7 +257,7 @@ SAFE = {
 GATED = {
     "graph_actions": {
         "send-draft", "send-gmail-draft", "schedule-send",
-        "request-confirm",
+        "request-confirm", "send-chat",
         "create-event", "update-event", "delete-event",
     },
     "gmail_client": {"send-draft"},
