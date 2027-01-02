@@ -6382,6 +6382,20 @@ async function init() {
     goTo(hashFor(row.dataset.channel || S.channel, row.dataset.thread));
   });
   $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
+  // Today's width, kept on this device: its edge drags, the arrows move it, a double click puts it back. The stylesheet holds the limits.
+  const size = $('today-size'), today = $('threads'), body = document.body.style, WIDTH_KEY = 'tacitus-today-width';
+  const say = () => size.setAttribute('aria-valuenow', Math.round(100 * today.offsetWidth / innerWidth));
+  const widen = (px) => {
+    if (px) body.setProperty('--today-w', `${px}px`); else body.removeProperty('--today-w');
+    say();
+    try { if (px) localStorage.setItem(WIDTH_KEY, today.offsetWidth); else localStorage.removeItem(WIDTH_KEY); } catch { /* for this visit */ }
+  };
+  try { const px = Number(localStorage.getItem(WIDTH_KEY)); if (px) body.setProperty('--today-w', `${px}px`); } catch { /* the usual width */ }
+  size.addEventListener('pointerdown', (e) => { if (!e.button) { e.preventDefault(); size.setPointerCapture(e.pointerId); } });
+  size.addEventListener('pointermove', (e) => { if (size.hasPointerCapture(e.pointerId)) widen(Math.max(1, today.getBoundingClientRect().right - e.clientX)); });
+  size.addEventListener('dblclick', () => widen(0));
+  size.addEventListener('focus', say);
+  size.addEventListener('keydown', (e) => { const by = { ArrowLeft: 20, ArrowRight: -20 }[e.key]; if (by) { e.preventDefault(); widen(today.offsetWidth + by); } });
   $('to-channel').addEventListener('click', () => goBack(backHash()));
   $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());

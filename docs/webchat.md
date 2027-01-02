@@ -2799,7 +2799,11 @@ to the main conversation; so does Escape with a keyboard. An item's
 Back names where it goes: Chat, or Today when a
 phone opened it from the tray. Today uses 30% of the width, at least
 300 px (a row's title and its reason fit) and at most 400 px (it does
-not grow on a wide window); chat takes the rest. A phone on its side
+not grow on a wide window); chat takes the rest. With a mouse its left
+edge drags (`#today-size`, a separator; the left and right arrows move it
+20 px while it has the focus), from 260 px to half the window. The width
+is kept on the device (`tacitus-today-width`), and a double click on the
+edge puts the usual one back. A phone on its side
 gives it 33%, from 280 to 320 px. The split never moves to a fold: the
 folded phone's open screen is one surface with no gap, so on it and on a
 window spanned over two screens chat simply takes the width, wherever

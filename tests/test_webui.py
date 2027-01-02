@@ -788,7 +788,7 @@ def test_every_string_the_person_sees_is_plain():
 
 def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     js = read("app.js")
-    # Web Storage holds five things, none a secret: when this browser hid the
+    # Web Storage holds six things, none a secret: when this browser hid the
     # install line, the connection notes it reports to the bot, that
     # the welcome was closed once (a read after the channels load, a write
     # when it closes), and the drafts, the owner's words and their files'
@@ -797,10 +797,12 @@ def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     # them all), this browser's own name for Follow where I am (a read
     # at each read of Home, a write the first time), and the names the bot
     # last sent when they are not the engine's own (docs/brand.md: a read at
-    # start, a write or a removal per /api/me).
-    assert "sessionStorage" not in js and js.count("localStorage") == 18
+    # start, a write or a removal per /api/me), and the width he gave Today
+    # (a read at start, a write or a removal per change).
+    assert "sessionStorage" not in js and js.count("localStorage") == 21
     assert all(f"localStorage.{verb}(BRAND_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert all(f"localStorage.{verb}(DEVICE_KEY" in js for verb in ("getItem", "setItem"))
+    assert all(f"localStorage.{verb}(WIDTH_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert "FULL_KEY" not in js  # the evening's whole list is gone with the short list
     assert all(f"localStorage.{verb}(DRAFT_KEY" in js for verb in ("setItem", "removeItem"))
     assert "const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_KEY));" in js
