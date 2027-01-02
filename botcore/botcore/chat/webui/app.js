@@ -5759,7 +5759,7 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 const EX = { by: 'active', at: 0, rows: [] };
 const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
-function exDraw() {
+function exDraw(pin = document.activeElement?.closest('#ex-list .ex-pin')?.closest('[data-room]')?.dataset.room) {
   const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom), main = mainChannel(), here = placeNow();
   const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
   $('ex-by').hidden = !EX_BY.some(([k]) => k !== 'active' && counts[k]);
@@ -5789,11 +5789,12 @@ function exDraw() {
     room ? h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${name}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯') : null)];
   }).filter(Boolean), ...(EX.rows.length ? [] : [h('li', { class: 'f-head', role: 'presentation' }, terms.length ? 'No project has those words.' : 'None here.')]));
   if (EX.rows.length) $('ex-q').setAttribute('aria-activedescendant', `ex-${EX.at}`); else $('ex-q').removeAttribute('aria-activedescendant');
+  if (pin && $('explorer').open) $('ex-list').querySelector(`[data-room="${CSS.escape(pin)}"] .ex-pin`)?.focus({ preventScroll: phoneHere() });
 }
 function exGo(c) { $('explorer').close(); goTo(hashFor(c.id)); }
 async function exPin(c) {
   try { apply('channel', await call('PATCH', `/channels/${enc(c.id)}`, { pinned: !c.pinned })); } catch (e) { toast(`Not changed: ${e.message}`); return; }
-  exDraw(); $('ex-list').querySelector(`[data-room="${CSS.escape(c.id)}"] .ex-pin`)?.focus({ preventScroll: phoneHere() }); // every row is new: the focus stays on this one's pin
+  exDraw(c.id);
 }
 function openExplorer() {
   if (!$('explorer')) {
