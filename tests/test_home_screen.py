@@ -208,7 +208,7 @@ GONE = ("greeting", "facts", "mode", "tally", "heads", "fold", "next", "tomorrow
 
 def test_the_parts_that_decided_for_him_are_gone_and_nothing_reads_them():
     p = F.payload()
-    assert set(p) == {"as_of", "stale_after", "date", "heading", "left", "held", "done", "calendar",
+    assert set(p) == {"as_of", "stale_after", "date", "heading", "left", "held", "chats", "done", "calendar",
                       "calendar_not_read",
                       "reports", "forecast", "commute"}
     assert not set(GONE) & set(p)
@@ -230,6 +230,41 @@ def test_the_heading_is_one_count_line_built_in_code():
     assert H.build(src)["heading"] == "6 things. 1 due today, 1 overdue."
     assert H.heading(src, []) == "Nothing waits for you."
     assert H.heading(src, [{"urgency": "calm", "due": None}]) == "1 thing."
+
+
+def _chat(tk, state="needs_you", age=60.0, **x):
+    return {"channel": "main", "thread_key": tk, "text": f"Talk {tk}\nmore", "state": state, "state_by": "model",
+            "state_reason": "A question waits.", "last_at": F.at(13) - age, "stale": False, **x}
+
+
+def test_conversations_not_done_stand_apart_from_the_list_and_its_count():
+    """Each once: his move first, then someone else's, then the ones quiet
+    for a week. The heading counts the list alone. One that is a row of the
+    list is not said twice; one only about a listed item stays."""
+    src = F.sources()
+    plain = H.build(src)
+    src.chats = [_chat("old", stale=True), _chat("theirs", "waiting", 1), _chat("b", age=90), _chat("a", age=30, _room="Field paper")]
+    p = H.build(src)
+    assert [c["title"] for c in p["chats"]] == ["Talk a", "Talk b", "Talk theirs", "Talk old"]
+    assert p["chats"][0]["href"] == "#/main/a" and p["chats"][0]["project"] == "Field paper"
+    assert (p["heading"], p["left"]) == (plain["heading"], plain["left"]) and plain["chats"] == []
+    assert [c["title"] for c in H.chats(src, [{"href": "#/main/a"}, {"href": None}])] == ["Talk b", "Talk theirs", "Talk old"]
+
+
+def test_the_store_says_which_conversations_are_not_done(tmp_path):
+    """Read beside Slack too (no one list): needs_you and waiting, stale or
+    not; never done, no state, or what he put aside."""
+    import types
+    from botcore.chat.web_frontend import WebStore
+    s = WebStore(tmp_path / "webchat.sqlite")
+    s.upsert_channel("main", "Ask", "main")
+    for i, state in enumerate(("needs_you", "waiting", "done", "none")):
+        m = s.add_message("main", mid=None, thread_key=None, author="owner", kind="message", text=state, posted_at=F.at(9, i))
+        s.set_thread_state("main", m["thread_key"], state, "model", "why", judged_seq=m["seq"])
+    fe = types.SimpleNamespace(store=s)
+    assert sorted(r["text"] for r in H._unfinished(fe)) == ["needs_you", "waiting"]
+    s.needs = lambda: [_chat("x", aside=True), _chat("y")]
+    assert [r["thread_key"] for r in H._unfinished(fe)] == ["y"]
 
 
 def _why(**x) -> tuple[str, str]:

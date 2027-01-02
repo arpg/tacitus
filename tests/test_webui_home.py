@@ -237,6 +237,44 @@ def test_done_today_links_to_its_places_and_back_returns_to_today(app):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("width", [390, 1280])
+def test_conversations_not_done_are_under_the_list_until_done(app, width):
+    import webui_stub_server as W
+    from playwright.sync_api import expect
+    phone = {"has_touch": True, "is_mobile": True} if width < 900 else {}
+    page, stub, errors = home_app(app, viewport={"width": width, "height": 844}, context={**phone, **CLOCK})
+    talk = stub.emit_bot(W.MAIN, "Which draft should I send?")
+    tk, p = talk["thread_key"], home()
+    row = {"detail": "A question waits.", "state": "needs_you", "stale": False, "at": F.at(9), "channel": W.MAIN}
+    p["chats"] = [{**row, "title": "Which draft should I send?", "thread_key": tk, "href": f"#/{W.MAIN}/{tk}"}] + [
+        {**row, "title": f"Older talk {i}", "state": "waiting", "stale": i > 3, "thread_key": f"old{i}", "href": f"#/{W.MAIN}/old{i}"}
+        for i in range(7)]
+    stub.set_home(p)
+    if phone:
+        open_today(page)
+    part = page.locator("details.h-chats")
+    expect(part.locator("summary")).to_have_text("Conversations not done (8)")
+    expect(part).to_have_attribute("open", "")  # seen with no tap
+    expect(page.locator(".h-count-head h2")).to_have_text(p["heading"])  # the list's own count, as before
+    expect(part.locator("li")).to_have_count(5)
+    part.get_by_role("button", name="Show 3 more").click()
+    expect(part.locator("li")).to_have_count(8)
+    expect(part.locator("li").first.locator(".sticker")).to_have_text("Needs you")
+    expect(part.locator("li").last.locator(".sticker")).to_contain_text("Waiting · ")
+    stub.set_state(W.MAIN, tk, "done", "owner")
+    expect(part.locator("summary")).to_have_text("Conversations not done (7)")  # at once, before the bot's next look
+    part.locator("summary").click()
+    stub.set_home({**p, "heading": "Read again."})
+    expect(page.locator(".h-count-head h2")).to_have_text("Read again.")
+    expect(part).not_to_have_attribute("open", "")  # he folded it: it stays folded
+    stub.set_state(W.MAIN, tk, "needs_you")
+    expect(part.locator("summary")).to_have_text("Conversations not done (8)")
+    part.locator("summary").click()
+    part.get_by_role("link", name="Which draft should I send?").click()
+    expect(page.locator("#thread")).to_have_class(re.compile("in-thread"))
+    assert not errors, errors
+
+
 def test_the_menu_s_everything_row_leads_home(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)

@@ -292,6 +292,8 @@ class Sources:
     # `_convs`: thread_state.link_keys and the items' own conversations)
     # and its room's name (`_room`).
     conversations: list = field(default_factory=list)
+    # The conversations that are not done (_unfinished), one list or not.
+    chats: list = field(default_factory=list)
     # The reply turns Home started, by ledger id (the bot's hook,
     # Hooks.turns): {"state": "writing"} while one runs, {"state":
     # "failed", "why"} when it wrote no reply.
@@ -1320,6 +1322,30 @@ def _conversations(out: list[dict], src: Sources, held_ids: set = frozenset(),
                     **({"project": _plain(r["_room"], 60)} if r.get("_room") else {})})
 
 
+def chats(src: Sources, listed: list[dict]) -> list[dict]:
+    """Conversations not done, under the list: the ones that wait on him
+    first, then the ones that wait on someone else, then the ones quiet
+    for a week, the newest first in each. One that is itself a row of
+    `listed` is left out; one that is only about a listed item stays,
+    since the item does not say that the talk is open. They count for
+    nothing in the heading: that number is the list's."""
+    from urllib.parse import quote
+    on_list = {str(x.get("href") or "") for x in listed}
+    out = []
+    for r in src.chats or []:
+        ch, tk = str(r["channel"]), str(r["thread_key"])
+        href = f"#/{quote(ch, safe='')}/{quote(tk, safe='')}"
+        if href in on_list:
+            continue
+        first = str(r.get("title") or r.get("text") or "").strip().splitlines()
+        last = r.get("state_at") if r.get("state_by") == "owner" else r.get("last_at")
+        out.append({"title": _plain(first[0] if first else "", 120) or "A conversation",
+                    "detail": _plain(r.get("state_reason"), 160), "state": r["state"],
+                    "stale": bool(r.get("stale")), "at": last, "href": href, "channel": ch, "thread_key": tk,
+                    **({"project": _plain(r["_room"], 60)} if r.get("_room") else {})})
+    return sorted(out, key=lambda c: (c["stale"], c["state"] != "needs_you", -float(c["at"] or 0)))
+
+
 def _cases_left(out: list[dict], src: Sources) -> list[dict]:
     """One item per work case in place of its rows, threads and cards
     (case_surface.home_left): kind `letter` for a letter, kind `case` for
@@ -1534,6 +1560,7 @@ def build(src: Sources) -> dict:
     fold of its own. `held` is what he put off himself (his Later and
     Not done: on_hold), which stays off the list until its hold ends.
     Nothing is held back by the time of day, a trip or the calendar.
+    `chats` is the conversations that are not done (chats()).
     `heading` is the one count line over the list (heading()); `done`,
     `calendar`, the commute card and, where the briefing goes to Home
     alone, its text are the parts under the list, each folded to a line
@@ -1571,6 +1598,7 @@ def build(src: Sources) -> dict:
         "heading": heading(src, items),
         "left": [_public(x) for x in items],
         "held": [_public(x) for x in mine],
+        "chats": chats(src, items + mine),
         "done": [_public(d) for d in got],
         "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
                      for e in evs if e["day"] == local.isoformat()],
@@ -1809,6 +1837,10 @@ class Home:
                 src.conversations = _needs(fe)
             except Exception as e:
                 log.warning("home: the conversations that need you could not be read: %s", e)
+        try:
+            src.chats = _unfinished(fe)
+        except Exception as e:
+            log.warning("home: the conversations not done could not be read: %s", e)
         try:
             src.requests = fe.requests()
         except Exception as e:
@@ -2523,6 +2555,21 @@ def _needs(fe) -> list[dict]:
         chan = store.channel(ch) or {}
         if chan.get("kind") == "room":
             r["_room"] = (projects.get(ch) or {}).get("name") or str(chan.get("name") or "").removeprefix("ea-")
+    return rows
+
+
+def _unfinished(fe) -> list[dict]:
+    """The conversations that are not done: each whose state is needs_you
+    or waiting (WebStore.needs), a stale one too, less those he put aside
+    (Open, not now has their items) and those that wait on a tap (their
+    card is on the list). `_room` is its room's project."""
+    rows = [r for r in fe.store.needs() if not r.get("aside")]
+    named = getattr(fe, "named", None)
+    if callable(named):
+        rows = named(rows)
+    projects = _room_projects(fe) if rows else {}
+    for r in rows:
+        r["_room"] = (projects.get(r["channel"]) or {}).get("name") or ""
     return rows
 
 

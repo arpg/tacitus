@@ -1954,7 +1954,7 @@ function renderHome(box) {
     rows.length ? h('ul', { class: 'h-items', 'aria-label': 'Today' }, rows.slice(0, cut).map(homeItem)) : null,
     rows.length > cut ? h('button', { type: 'button', id: 'list-more', class: 'btn plain h-more',
       onclick: () => { S.listAll = true; renderThreads(); } }, `Show ${rows.length - cut} more`) : null)];
-  const folds = [];
+  const folds = [chatsPart(box, x.chats)].filter(Boolean);
   const fold = (cls, head, ...kids) => folds.push(h('details', { class: `h-card ${cls}`, open: was(cls) }, h('summary', {}, head), ...kids));
   if ((x.held || []).length) fold('h-peek', `Open, not now (${x.held.length})`, h('p', { class: 'h-fold-line' }, 'You set these aside. Each comes back when something changes, or in a week.'), items(x.held, 'Open, not now', 'held'), doneAll(x.held));
   const done = x.done || [];
@@ -1996,6 +1996,16 @@ function renderHome(box) {
   if (first) { S.namedShown = true; first.scrollIntoView({ block: 'center' }); }
 }
 
+// The conversations that are not done, each with its state: open until he folds it, since it is what keeps one from being
+// forgotten; five at first. They wait in chat, so the count over the list leaves them out.
+const chatsPart = (box, got) => { const list = (got || []).filter((c) => !backstage(chan(c.channel)) && stateOf(c.channel, c.thread_key) !== 'done'); // his Done shows at once
+  if (!list.length) return null;
+  const old = box.querySelector('details.h-chats'), all = S.chatsAll || list.length <= 6;
+  return h('details', { class: 'h-card h-chats', open: !old || old.open }, h('summary', {}, `Conversations not done (${list.length})`),
+    h('ul', {}, (all ? list : list.slice(0, 5)).map((c) => h('li', {}, h('a', { class: 'h-row', href: c.href, title: c.detail || null }, h('span', { class: 'h-title' }, c.title),
+      h('span', { class: `sticker st-${c.state}` + (c.stale ? ' stale' : '') }, STICKERS[c.state] + (c.stale ? ` · ${ageDays(c.at)}` : '')))))),
+    all ? null : h('button', { type: 'button', id: 'chats-all', class: 'btn plain small', onclick: () => { S.chatsAll = true; renderThreads(); } }, `Show ${list.length - 5} more`)); };
+
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
 const keyOf = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, '');
 const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name, roomSlug(room)].some((n) => n && keyOf(n) === keyOf(it.project)))
@@ -2015,7 +2025,7 @@ function lensHome(box, x, room) {
     left.length ? items(left, 'In this project', 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
   late.length ? h('section', { class: 'h-card h-list h-late' }, h('div', { class: 'h-list-head' }, h('h2', {}, `Overdue elsewhere (${late.length})`)),
     items(late, 'Overdue elsewhere', 'late')) : null, giveRow()),
-  h('div', { class: 'h-side' }, done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
+  h('div', { class: 'h-side' }, chatsPart(box, (x.chats || []).filter((c) => c.channel === room.id)), done.length ? h('details', { class: 'h-card h-done' }, h('summary', {}, `Done today (${done.length})`),
     h('ul', {}, withActed(done, 'done').map(homeItem))) : null,
   held.length ? h('details', { class: 'h-card h-peek' }, h('summary', {}, `Open, not now (${held.length})`), items(held, 'Open, not now', 'held')) : null)))],
   S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
@@ -2534,6 +2544,7 @@ function onState(d) {
   if (d.state === 'needs_you' && (chan(d.channel) || {}).kind === 'sched' && S.threads.has(EVERY)
     && !S.threads.get(EVERY).list.some((p) => sameRow(p, d.channel, d.thread_key))) everySoon();
   stateShown();
+  if (S.home && (S.home.chats || []).some((c) => sameRow(c, d.channel, d.thread_key))) renderThreads(); // done, or back, in Today too
 }
 // Everything's list read again a moment after what changes which threads it holds.
 const everySoon = () => { clearTimeout(S.everyTimer); S.everyTimer = setTimeout(() => loadThreads(EVERY), 300); };
