@@ -240,6 +240,8 @@ def test_the_explorer_finds_filters_pins_and_picks_by_mouse_and_keys(app):
     expect(late.locator(".ex-pin")).to_have_attribute("aria-pressed", "true")
     expect(late.locator(".ex-pin")).to_have_attribute("aria-label", "Unpin Field project 03")
     expect(late.locator(".ex-pin")).to_be_focused()  # the rows are drawn again: the focus stays on this row's pin
+    late.locator(".ex-pin").evaluate("(button) => apply('channel', {id: button.closest('[data-room]').dataset.room})")
+    expect(late.locator(".ex-pin")).to_be_focused()  # a later channel event draws the same rows again
     expect(ex.locator(".ex-row.room .f-title").first).to_have_text("Field project 03")  # pinned: first in its group
     page.keyboard.press("Escape")
     expect(ex).to_be_hidden()

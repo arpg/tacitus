@@ -1,0 +1,2 @@
++16  Show unfinished conversations in Today, link them to chat, and remove rows as they are marked Done
++1  Keep focus on a project pin when a live update redraws the list
