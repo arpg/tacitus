@@ -4,7 +4,7 @@
    (#today-peek), tapped or pulled, brings it up. */
 
 :root {
-  /* The app's neutral surfaces and action colors. The chat palette below is local to that pane. */
+  /* One ground, one wash, one ink, one grey and hairlines, with a few tones for chat. */
   --bg: #f4f0e6;
   --panel: #f4f0e6;
   --text: #1b1a16;
@@ -26,11 +26,9 @@
   --warn-soft: #e9e4d6;
   --u-calm: #7f7a68; /* a request's edge while nothing presses; soon and overdue take the orange */
   --scrim: rgba(27, 26, 22, .32);
-  --chat-bg: #ede8dc;
-  --chat-reply: #fcf9f1;
-  --chat-own: #e0ebeb;
-  --chat-ink: #245b61; /* links, headings and conversation metadata */
-  --chat-edge: #c3bdae;
+  --chat-reply: #faf7ef;
+  --chat-edge: #cec7b6;
+  --chat-detail: #805b43; /* a muted bronze for reading cues */
   /* one radius scale: inline marks, controls, cards and bubbles, sheets */
   --r-s: 6px;
   --r-m: 10px;
@@ -47,7 +45,7 @@
     --bg: #0b0b0a;
     --panel: #0b0b0a;
     --text: #e8e2d0;
-    --muted: #9c9784;
+    --muted: #97917f;
     --border: #2b2a24;
     --border-strong: #6e6a5a;
     --hover: #1a1915;
@@ -59,17 +57,15 @@
     --wait: #ff7a1a;
     --wait-text: #0b0b0a;
     --danger: #f4707f;
-    --ok: #9c9784;
+    --ok: #97917f;
     --warn: #e8e2d0;
     --warn-text: #e8e2d0;
     --warn-soft: #1a1915;
     --u-calm: #6e6a5a;
     --scrim: rgba(0, 0, 0, .6);
-    --chat-bg: #121413;
-    --chat-reply: #20231f;
-    --chat-own: #1e3035;
-    --chat-ink: #9ac9c5;
-    --chat-edge: #414642;
+    --chat-reply: #151410;
+    --chat-edge: #36332b;
+    --chat-detail: #b99b79;
   }
 }
 
@@ -101,7 +97,7 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
   min-height: 0;
   min-width: 0;
 }
-#thread { background: var(--chat-bg); container: talk / inline-size; }
+#thread { background: var(--bg); container: talk / inline-size; }
 #threads { border-inline-start: 1px solid var(--chat-edge); }
 #today-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
@@ -200,12 +196,12 @@ body.talk-full #thread.in-thread > .install { display: none; } /* one row over a
 body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); } /* the keyboard up: no top row over it */
 #to-channel { position: relative; margin-left: -6px; color: var(--accent); } #to-channel .new-dot { position: absolute; top: 9px; right: 7px; }
 /* A thread's row in its channel: the first message, the cards in it that wait for a tap, and its reply line. */
-.trow { max-width: 760px; margin: 0 auto; padding: 4px 0 9px; cursor: pointer; }
+.trow { max-width: 760px; margin: 0 auto; padding: 3px 0 8px; cursor: pointer; }
 .trow + .trow { border-top: 1px solid var(--chat-edge); }
 .trow .msg { cursor: auto; }
 .rline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 36px; margin: 2px 0 0; padding: 4px 10px; border: 1px solid transparent;
   border-radius: var(--r-m); color: var(--muted); font-size: 13px; text-decoration: none; }
-.rline .r-n { color: var(--chat-ink); font-weight: 600; }
+.rline .r-n { color: var(--accent); font-weight: 600; }
 .r-title { margin: 8px 10px 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .rline .r-text { flex: 1 1 12em; min-width: 0; overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
 .rline.unread .r-n { font-weight: 700; }
@@ -323,12 +319,11 @@ body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); 
 }
 .msg.own { width: fit-content; max-width: min(85%, 640px); margin-right: max(0px, (100% - 760px) / 2);
   background: var(--own); border-color: transparent; box-shadow: none; }
-#messages .msg:not(.kind-card, .kind-status) { background: var(--chat-reply); border-color: var(--chat-edge); }
-#messages .msg.own:not(.kind-card, .kind-status) { background: var(--chat-own); }
-.in-thread #messages .msg { margin-top: 16px; }
+#messages .msg.bot:not(.kind-card, .kind-status) { background: var(--chat-reply); border-color: var(--chat-edge); border-inline-start-color: var(--chat-detail); }
+.in-thread #messages .msg { margin-top: 14px; }
 .msg.kind-card, .msg.kind-status { background: transparent; border: 0; padding: 0; box-shadow: none; }
 .msg.own + .msg.own, .msg.bot + .msg.bot,
-.in-thread #messages :is(.msg.own + .msg.own, .msg.bot + .msg.bot) { margin-top: 5px; }
+.in-thread #messages :is(.msg.own + .msg.own, .msg.bot + .msg.bot) { margin-top: 4px; }
 .msg.own + .msg.own .who, .msg.bot + .msg.bot .who { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; line-height: 1.4; color: var(--muted); margin-bottom: 2px; }
 .kind-card .meta, .kind-status .meta { padding: 0 4px; margin-bottom: 4px; }
@@ -347,11 +342,12 @@ body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); 
 .text hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 .text blockquote { border-left: 3px solid var(--border-strong); padding-left: 12px; color: var(--muted); }
 .text a, .card a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
-#messages .msg.bot .text { line-height: 1.6; }
+#messages .msg.bot .text { line-height: 1.55; }
 #messages .text > :is(p, ul, ol, blockquote) { max-inline-size: 72ch; }
-#messages .text > * + :is(p, ul, ol, blockquote, pre, .table-wrap) { margin-top: 10px; }
-#messages .text > * + :is(h3, h4, h5, h6) { margin-top: 16px; }
-#messages .text :is(h3, h4, h5, h6, a), #messages .bot .who { color: var(--chat-ink); }
+#messages .text > * + :is(p, ul, ol, blockquote, pre, .table-wrap) { margin-top: 8px; }
+#messages .text > * + :is(h3, h4, h5, h6) { margin-top: 15px; }
+#messages .msg.bot .text :is(h3, h4, h5, h6) { color: var(--chat-detail); }
+#messages .msg.bot .text a { text-decoration-color: var(--chat-detail); }
 .spoiler summary { cursor: pointer; color: var(--muted); }
 
 code, pre { font-family: var(--mono); font-size: 13px; }
@@ -512,7 +508,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   line-height: 22px;
   transition: border-color .15s, box-shadow .15s;
 }
-#text:focus-visible { outline: none; border-color: var(--chat-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-ink) 22%, transparent); }
+#text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 #attach { color: var(--muted); }
 #send { padding: 4px; background: var(--accent); background-clip: content-box; color: var(--accent-text); }
 #send svg { width: 20px; height: 20px; }

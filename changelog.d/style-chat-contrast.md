@@ -1,3 +1,3 @@
-- **Chats are easier to scan in light and dark mode.** Separate message
-  surfaces, quiet teal accents, and more room between paragraphs help
-  long replies and consecutive conversations read more clearly.
+- **Chats are easier to scan in light and dark mode.** The existing
+  palette has clearer dividers and more space between paragraphs. Muted
+  bronze accents help reply borders, headings and links stand out.

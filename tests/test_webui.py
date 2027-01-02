@@ -333,9 +333,7 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
     text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
     # The stickers (Needs you, Waiting, Working and Done) and New topic.
     text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft")]
-    chat_surfaces = ("chat-bg", "chat-reply", "chat-own")
-    text += [(ink, s) for ink in ("text", "muted", "chat-ink") for s in chat_surfaces]
-    text += [("chat-ink", s) for s in ("panel", "hover")]
+    text += [(ink, "chat-reply") for ink in ("text", "muted", "accent", "chat-detail")]
     for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
@@ -349,7 +347,7 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
         low += [(a, b, round(ratio(a, b), 2)) for a, b in marks if ratio(a, b) < 3]
         # The hairline is the only edge of a field, a plain button, a card and a bubble: it still shows.
         low += [("border", s, round(ratio("border", s), 2)) for s in ("bg", "panel") if ratio("border", s) < 1.25]
-        low += [("chat-edge", s, round(ratio("chat-edge", s), 2)) for s in (*chat_surfaces, "panel") if ratio("chat-edge", s) < 1.25]
+        low += [("chat-edge", s, round(ratio("chat-edge", s), 2)) for s in ("bg", "panel", "chat-reply") if ratio("chat-edge", s) < 1.25]
         assert not low, (theme, low)
 
 
@@ -363,7 +361,7 @@ WAITS = {".req:is(.u-soon, .u-overdue)", ".h-block:is(.u-soon, .u-overdue):hover
 
 
 def test_orange_is_reserved_for_waiting_and_surfaces_stay_flat():
-    """The shell shares a small palette and chat adds its own surfaces.
+    """The shell shares a small palette and chat adds subtle reading cues.
     Orange is reserved for what waits on the owner. Inset edges and focus
     rings keep the surfaces flat."""
     css = read("app.css")
@@ -385,7 +383,7 @@ def test_orange_is_reserved_for_waiting_and_surfaces_stay_flat():
         same = {"panel": ground, "accent-text": ground, "wait-text": ground, "accent": ink, "warn": ink, "warn-text": ink,
                 "ok": grey, "own": wash, "code-bg": wash, "accent-soft": wash, "warn-soft": wash, "u-calm": v["border-strong"]}
         assert {k: v[k] for k in same} == same, theme
-        chat = {"chat-bg", "chat-reply", "chat-own", "chat-ink", "chat-edge"}
+        chat = {"chat-reply", "chat-edge", "chat-detail"}
         assert chat <= v.keys()
         assert len({v[k] for k in chat}) == len(chat), theme
         assert len({v[k] for k in v.keys() - chat}) == 8, theme

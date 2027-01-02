@@ -1,1 +1,1 @@
-+19  Give chat distinct light and dark surfaces and clearer links, headings, and paragraph spacing
++15  Give chat clearer dividers and paragraph spacing, with bronze details for replies and headings
