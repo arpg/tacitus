@@ -82,7 +82,7 @@ body {
   -webkit-font-smoothing: antialiased;
   position: relative;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--today-w, clamp(300px, 30%, 400px)); /* Today: a slim column of one-line rows */
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) clamp(260px, var(--today-w, clamp(300px, 30%, 400px)), 50%); /* Today: a slim column of one-line rows, or the width he dragged it to (#today-size) */
   height: var(--app-h, 100dvh); /* the visual viewport (app.js): the composer stays above the keyboard */
   padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   overflow: hidden;
@@ -99,6 +99,9 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
 }
 #thread { background: var(--bg); container: talk / inline-size; }
 #threads { border-inline-start: 1px solid var(--chat-edge); }
+#today-size { display: none; position: absolute; z-index: 2; inset: 0 auto 0 0; width: 8px; cursor: col-resize; touch-action: none; }
+#today-size:is(:hover, :active, :focus-visible) { background: linear-gradient(var(--border-strong), var(--border-strong)) left / 3px 100% no-repeat; outline: 0; }
+@media (min-width: 900px) and (pointer: fine) { #today-size { display: block; } #thread-list { margin-inline-start: 8px; } #thread-list .h-page { padding-inline-start: 4px; } } /* a strip of its own: over no row and no scroll bar */
 #today-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 #today-title { margin: 0; font-size: 16px; }
@@ -723,7 +726,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   body { grid-template-columns: minmax(0, 1fr); }
   #search-open .long { display: none; }
   body:not(.side) > #threads { display: none; }
-  body.side { grid-template-columns: minmax(0, 1fr) var(--today-w, clamp(280px, 33%, 320px)); }
+  body.side { grid-template-columns: minmax(0, 1fr) clamp(280px, 33%, 320px); }
   #today-peek:not([hidden]) { display: flex; }
   body.side #today-close { display: none; }
   body:is(.kb, .talk-full) #today-peek { display: none; }

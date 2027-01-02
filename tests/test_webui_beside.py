@@ -55,6 +55,43 @@ def talk_open(page):
     expect(page.locator("#messages")).to_be_visible()
 
 
+def test_today_s_edge_drags_to_a_width_that_is_kept(app):
+    from playwright.sync_api import expect
+
+    page, _stub, errors = open_at(app, 1280)
+    edge = page.locator("#today-size")
+
+    def wide(px):
+        page.wait_for_function("(px) => Math.abs($('threads').offsetWidth - px) <= 2", arg=px)
+
+    def drag(to):
+        edge.hover()
+        page.mouse.down()
+        page.mouse.move(to, 400, steps=4)
+        page.mouse.up()
+    wide(384)  # 30%
+    drag(780)
+    wide(500)
+    page.mouse.move(600, 400)  # let go: the pointer moves it no more
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    wide(500)
+    drag(100)
+    wide(640)  # never more than half
+    drag(1270)
+    wide(260)
+    edge.focus()
+    page.keyboard.press("ArrowLeft")
+    wide(280)
+    expect(edge).to_have_attribute("aria-valuenow", "22")
+    edge.dblclick()
+    wide(384)
+    page.wait_for_function("localStorage.getItem('tacitus-today-width') === null")
+    page.set_viewport_size({"width": 700, "height": 800})
+    expect(edge).to_be_hidden()
+    assert not errors, errors
+
+
 @pytest.mark.parametrize("width", list(WIDTHS))
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_chat_opens_first_with_today_available_at_every_width(app, width, scheme):
