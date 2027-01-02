@@ -3410,15 +3410,12 @@ thing too (One orange, below).
 
 ## One orange
 
-The app has one ground in each theme (near black in the dark one, paper
-in the light one), one wash a step from it (the owner's own bubble, a
-quoted body, a pressed row, a picked choice), one ink, one grey, a
-hairline and a stronger line for an edge that must be seen. Nothing is
-raised: no box casts a shadow, and a dialog, a sheet or a popover is the
-ground with the stronger line round it, over the dim. The stylesheet
-keeps its older names (`--panel`, `--own`, `--accent` and the rest) and
-gives them these few values; `tests/test_webui.py` holds the names to
-them and holds each pair to its contrast.
+The app's controls and sheets use a small neutral palette. Chat has its
+own canvas and reply surface, a cooler tint for the owner's messages,
+and muted teal for links, headings and reply counts. The `--chat-*`
+tokens in `app.css` hold these roles for both light and dark mode.
+The contrast checks in `tests/test_webui.py` cover the text and edges
+on those surfaces.
 
 **Orange means one thing: this waits on the owner.** Its own name is
 `--wait`, and only these read it:
@@ -3433,9 +3430,8 @@ them and holds each pair to its contrast.
 - the one button that sends or creates on a card with the lock (Action
   requests): Send, Create, Publish. The welcome's sample card shows both.
 
-Everything else that was the accent is the ink: a link (underlined),
-Back, the focus ring, what is picked, a switch, a mention, a reply
-count, a new message's dot, the composer's Send, and every other main
+The main ink still marks Back, the selected view, a switch, a mention,
+a new message's dot, the composer's Send, and every other main
 button (Save, Install, Update, Draft, Next), which is filled with the ink.
 A warning that does not wait on the owner is the ink with its word or its
 shape. Red is for a step that deletes (Archive, Delete, Remove) and for

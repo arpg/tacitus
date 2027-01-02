@@ -333,6 +333,9 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
     text += [("wait-text", "wait"), ("wait", "bg"), ("wait", "panel"), ("wait", "hover")]
     # The stickers (Needs you, Waiting, Working and Done) and New topic.
     text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft")]
+    chat_surfaces = ("chat-bg", "chat-reply", "chat-own")
+    text += [(ink, s) for ink in ("text", "muted", "chat-ink") for s in chat_surfaces]
+    text += [("chat-ink", s) for s in ("panel", "hover")]
     for rule in (".st-needs_you { background: var(--wait); color: var(--wait-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
@@ -346,6 +349,7 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
         low += [(a, b, round(ratio(a, b), 2)) for a, b in marks if ratio(a, b) < 3]
         # The hairline is the only edge of a field, a plain button, a card and a bubble: it still shows.
         low += [("border", s, round(ratio("border", s), 2)) for s in ("bg", "panel") if ratio("border", s) < 1.25]
+        low += [("chat-edge", s, round(ratio("chat-edge", s), 2)) for s in (*chat_surfaces, "panel") if ratio("chat-edge", s) < 1.25]
         assert not low, (theme, low)
 
 
@@ -358,14 +362,10 @@ WAITS = {".req:is(.u-soon, .u-overdue)", ".h-block:is(.u-soon, .u-overdue):hover
          '.card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn', ".h-chats .h-when.now"}
 
 
-def test_one_orange_one_ground_and_no_raised_box():
-    """The palette is one ground, one wash, one ink, one grey and one orange
-    in each theme: the orange is a token of its own that only the rules for
-    what waits on the owner read, every other name shares one of the other
-    values or is the one red, no rule blends two of them into a ninth (a
-    ring fades into nothing, a picked project takes its own colour), and no
-    box is raised by a shadow (an inset edge and a ring drawn with no blur
-    stay)."""
+def test_orange_is_reserved_for_waiting_and_surfaces_stay_flat():
+    """The shell shares a small palette and chat adds its own surfaces.
+    Orange is reserved for what waits on the owner. Inset edges and focus
+    rings keep the surfaces flat."""
     css = read("app.css")
     rules = [(" ".join(sel.split()), body) for sel, body in re.findall(  # every rule, those inside an @media too
         r"([^{}]+?)\s*\{([^{}]*)\}", re.sub(r"(?s)/\*.*?\*/", "", css[css.index("* { box-sizing"):]))]
@@ -385,7 +385,10 @@ def test_one_orange_one_ground_and_no_raised_box():
         same = {"panel": ground, "accent-text": ground, "wait-text": ground, "accent": ink, "warn": ink, "warn-text": ink,
                 "ok": grey, "own": wash, "code-bg": wash, "accent-soft": wash, "warn-soft": wash, "u-calm": v["border-strong"]}
         assert {k: v[k] for k in same} == same, theme
-        assert len(set(v.values())) == 8, (theme, sorted(set(v.values())))  # ground, wash, ink, grey, two lines, the orange, the red
+        chat = {"chat-bg", "chat-reply", "chat-own", "chat-ink", "chat-edge"}
+        assert chat <= v.keys()
+        assert len({v[k] for k in chat}) == len(chat), theme
+        assert len({v[k] for k in v.keys() - chat}) == 8, theme
 
 
 def test_a_main_button_answers_a_mouse_and_a_finger_in_both_themes():
