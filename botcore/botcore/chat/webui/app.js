@@ -6475,9 +6475,16 @@ async function init() {
   });
   popovers();
   dialogs();
-  // Back on the screen: the thread in view is read, and every count comes from the bot again.
+  // Reopening the installed phone app shows the latest rows in the chat list.
+  // An open conversation or sheet keeps its reading place.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); recentSoon(); if (todayVisible()) enterHome(); else loadHome(); }
+    if (document.visibilityState !== 'visible' || S.halted || !S.ready) return;
+    redraw();
+    if (standalone() && phoneHere() && !inThread() && talkShown() && !document.querySelector('dialog[open]')) toBottom();
+    readSoon();
+    recount();
+    recentSoon();
+    if (todayVisible()) enterHome(); else loadHome();
   });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` }).catch(() => {});

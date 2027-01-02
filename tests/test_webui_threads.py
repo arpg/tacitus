@@ -160,6 +160,49 @@ def test_earlier_threads_come_as_the_scroll_reaches_the_top(app):
     assert not errors, errors
 
 
+def test_reopening_the_installed_phone_app_returns_the_list_to_the_latest_chat(app):
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+
+    def setup(stub):
+        for i in range(15):
+            stub.add(W.MAIN, f"Question {i}", author="owner")
+            stub.add(W.MAIN, f"Weekly reply {i}", thread_key=W.WEEKLY)
+
+    page, _stub, errors = app(**PHONE, setup=setup, init="""
+        Object.defineProperty(navigator, 'standalone', {value: true});
+        let visibility = 'visible';
+        Object.defineProperty(document, 'visibilityState', {get: () => visibility});
+        window.reopen = () => {
+            for (const state of ['hidden', 'visible']) {
+                visibility = state;
+                document.dispatchEvent(new Event('visibilitychange'));
+            }
+        };
+    """)
+    _talk(page)
+    newest = page.locator("#messages .trow").last
+    expect(newest).to_contain_text("Question 14")
+    expect(newest).to_be_in_viewport()
+    page.evaluate("$('messages').scrollTop = 250")
+    settled(page)
+    expect(newest).not_to_be_in_viewport()
+    page.evaluate("reopen()")
+    expect(newest).to_be_in_viewport()
+
+    page.locator(f'#messages .trow[data-thread="{W.WEEKLY}"] .rline').click()
+    reply = page.locator("#messages .msg").last
+    expect(reply).to_contain_text("Weekly reply 14")
+    expect(reply).to_be_in_viewport()
+    page.evaluate("$('messages').scrollTop = 250")
+    settled(page)
+    expect(reply).not_to_be_in_viewport()
+    page.evaluate("reopen()")
+    settled(page)
+    assert page.evaluate("$('messages').scrollTop") == 250
+    assert not errors, errors
+
+
 def test_on_a_phone_an_open_conversation_is_one_row_and_on_a_computer_the_top_row_stays(app):
     """An open conversation's header is one row: Back (an arrow, its label
     names the list it opens), the title, Claude and Done. On a phone it is
