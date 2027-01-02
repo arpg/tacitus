@@ -6434,10 +6434,15 @@ async function init() {
   }, 600));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) fitViewport(); });
   fitViewport();
-  // The thread holds its newest message in view while its pane shrinks (the keyboard opening).
+  // Follow the newest message while the pane shrinks or a picture loads without reserved space.
+  const messages = $('messages');
   let stuck = true;
-  $('messages').addEventListener('scroll', () => { stuck = nearBottom(); }, { passive: true });
-  new ResizeObserver(() => { if (stuck && !S.halted) toBottom(); }).observe($('messages'));
+  messages.addEventListener('scroll', () => { stuck = nearBottom(); }, { passive: true });
+  const followBottom = () => { if (stuck && !S.halted) toBottom(); };
+  new ResizeObserver(followBottom).observe(messages);
+  messages.addEventListener('load', (e) => {
+    if (e.target.matches('img:not([height])')) followBottom();
+  }, true);
   document.addEventListener('touchstart', () => {}, { passive: true }); // iOS applies :active only then
   $('phone-relay').addEventListener('click', () => pairPhone('relay'));
   ['here', 'phone', 'computer'].forEach((w) => $(`way-${w}`).addEventListener('click', () => showWay(w)));
