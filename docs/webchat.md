@@ -3413,12 +3413,11 @@ thing too (One orange, below).
 The app has one ground in each theme (near black in the dark one, paper
 in the light one), one wash a step from it (the owner's own bubble, a
 quoted body, a pressed row, a picked choice), one ink, one grey, a
-hairline and a stronger line for an edge that must be seen. Nothing is
-raised: no box casts a shadow, and a dialog, a sheet or a popover is the
-ground with the stronger line round it, over the dim. The stylesheet
-keeps its older names (`--panel`, `--own`, `--accent` and the rest) and
-gives them these few values; `tests/test_webui.py` holds the names to
-them and holds each pair to its contrast.
+hairline and a stronger line for an edge that must be seen. The assistant's
+chat bubbles use a neighboring neutral tone, with a clearer line around
+the bubbles, between conversations and above the composer. A muted bronze
+marks the start edge of replies, their headings and their link underlines.
+`tests/test_webui.py` checks the palette and the contrast of its pairs.
 
 **Orange means one thing: this waits on the owner.** Its own name is
 `--wait`, and only these read it:

@@ -1,0 +1,1 @@
++15  Give chat clearer dividers and paragraph spacing, with bronze details for replies and headings

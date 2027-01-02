@@ -4,7 +4,7 @@
    (#today-peek), tapped or pulled, brings it up. */
 
 :root {
-  /* One ground, one wash, one ink, one grey and hairlines; the names stay, and several share a value. */
+  /* One ground, one wash, one ink, one grey and hairlines, with a few tones for chat. */
   --bg: #f4f0e6;
   --panel: #f4f0e6;
   --text: #1b1a16;
@@ -26,6 +26,9 @@
   --warn-soft: #e9e4d6;
   --u-calm: #7f7a68; /* a request's edge while nothing presses; soon and overdue take the orange */
   --scrim: rgba(27, 26, 22, .32);
+  --chat-reply: #faf7ef;
+  --chat-edge: #cec7b6;
+  --chat-detail: #805b43; /* a muted bronze for reading cues */
   /* one radius scale: inline marks, controls, cards and bubbles, sheets */
   --r-s: 6px;
   --r-m: 10px;
@@ -42,7 +45,7 @@
     --bg: #0b0b0a;
     --panel: #0b0b0a;
     --text: #e8e2d0;
-    --muted: #8d8876;
+    --muted: #97917f;
     --border: #2b2a24;
     --border-strong: #6e6a5a;
     --hover: #1a1915;
@@ -54,12 +57,15 @@
     --wait: #ff7a1a;
     --wait-text: #0b0b0a;
     --danger: #f4707f;
-    --ok: #8d8876;
+    --ok: #97917f;
     --warn: #e8e2d0;
     --warn-text: #e8e2d0;
     --warn-soft: #1a1915;
     --u-calm: #6e6a5a;
     --scrim: rgba(0, 0, 0, .6);
+    --chat-reply: #151410;
+    --chat-edge: #36332b;
+    --chat-detail: #b99b79;
   }
 }
 
@@ -92,7 +98,7 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
   min-width: 0;
 }
 #thread { background: var(--bg); container: talk / inline-size; }
-#threads { border-inline-start: 1px solid var(--border); }
+#threads { border-inline-start: 1px solid var(--chat-edge); }
 #today-head { display: flex; align-items: center; justify-content: space-between; flex: none;
   min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 #today-title { margin: 0; font-size: 16px; }
@@ -190,8 +196,8 @@ body.talk-full #thread.in-thread > .install { display: none; } /* one row over a
 body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); } /* the keyboard up: no top row over it */
 #to-channel { position: relative; margin-left: -6px; color: var(--accent); } #to-channel .new-dot { position: absolute; top: 9px; right: 7px; }
 /* A thread's row in its channel: the first message, the cards in it that wait for a tap, and its reply line. */
-.trow { max-width: 760px; margin: 0 auto; padding: 2px 0 6px; cursor: pointer; }
-.trow + .trow { border-top: 1px solid var(--border); }
+.trow { max-width: 760px; margin: 0 auto; padding: 3px 0 8px; cursor: pointer; }
+.trow + .trow { border-top: 1px solid var(--chat-edge); }
 .trow .msg { cursor: auto; }
 .rline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 36px; margin: 2px 0 0; padding: 4px 10px; border: 1px solid transparent;
   border-radius: var(--r-m); color: var(--muted); font-size: 13px; text-decoration: none; }
@@ -313,8 +319,11 @@ body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); 
 }
 .msg.own { width: fit-content; max-width: min(85%, 640px); margin-right: max(0px, (100% - 760px) / 2);
   background: var(--own); border-color: transparent; box-shadow: none; }
+#messages .msg.bot:not(.kind-card, .kind-status) { background: var(--chat-reply); border-color: var(--chat-edge); border-inline-start-color: var(--chat-detail); }
+.in-thread #messages .msg { margin-top: 14px; }
 .msg.kind-card, .msg.kind-status { background: transparent; border: 0; padding: 0; box-shadow: none; }
-.msg.own + .msg.own, .msg.bot + .msg.bot { margin-top: 4px; }
+.msg.own + .msg.own, .msg.bot + .msg.bot,
+.in-thread #messages :is(.msg.own + .msg.own, .msg.bot + .msg.bot) { margin-top: 4px; }
 .msg.own + .msg.own .who, .msg.bot + .msg.bot .who { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; line-height: 1.4; color: var(--muted); margin-bottom: 2px; }
 .kind-card .meta, .kind-status .meta { padding: 0 4px; margin-bottom: 4px; }
@@ -333,6 +342,12 @@ body.talk-full #thread:not(.in-thread) { padding-top: env(safe-area-inset-top); 
 .text hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 .text blockquote { border-left: 3px solid var(--border-strong); padding-left: 12px; color: var(--muted); }
 .text a, .card a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+#messages .msg.bot .text { line-height: 1.55; }
+#messages .text > :is(p, ul, ol, blockquote) { max-inline-size: 72ch; }
+#messages .text > * + :is(p, ul, ol, blockquote, pre, .table-wrap) { margin-top: 8px; }
+#messages .text > * + :is(h3, h4, h5, h6) { margin-top: 15px; }
+#messages .msg.bot .text :is(h3, h4, h5, h6) { color: var(--chat-detail); }
+#messages .msg.bot .text a { text-decoration-color: var(--chat-detail); }
 .spoiler summary { cursor: pointer; color: var(--muted); }
 
 code, pre { font-family: var(--mono); font-size: 13px; }
@@ -474,7 +489,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
   gap: 4px;
   padding: 8px;
   padding-bottom: max(8px, env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--chat-edge);
   background: var(--panel);
 }
 #composer.busy { opacity: .7; }
