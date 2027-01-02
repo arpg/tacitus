@@ -495,6 +495,7 @@ body.talk-full #item-head { padding-top: max(6px, env(safe-area-inset-top)); }
 }
 #text:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 #attach { color: var(--muted); }
+#tag { color: var(--muted); } #tag.on { color: var(--text); } #tag.on svg path { fill: var(--room-color, none); }
 #send { padding: 4px; background: var(--accent); background-clip: content-box; color: var(--accent-text); }
 #send svg { width: 20px; height: 20px; }
 #text:placeholder-shown + #send { background: transparent; color: var(--accent); }
@@ -1135,6 +1136,7 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 #explorer { width: min(calc(100% - 24px), 360px); max-height: 80vh; margin: 56px auto auto 12px; padding: 0; border: 1px solid var(--border-strong);
   border-radius: var(--r-xl); background: var(--panel); color: var(--text); overflow: hidden; }
 #explorer[open] { display: flex; flex-direction: column; } #explorer::backdrop { background: var(--scrim); }
+@media (min-width: 900px) { #explorer.compose-project { margin: auto auto 70px 12px; } }
 #ex-q { flex: 1; min-width: 0; padding: 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 17px; outline: none; }
 #ex-by { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 2px; }
 #explorer .ex-row::before { margin-right: 0; }
