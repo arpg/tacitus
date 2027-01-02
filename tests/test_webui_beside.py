@@ -128,11 +128,13 @@ def test_the_line_above_the_box_pulls_today_up(app, width):
 
 
 # Today's tray for page.evaluate: its top edge, how dark the dim above it is (of 100), and each time it came to rest
-# after it slid (the seconds it took).
+# after it slid (the seconds it took). A closed tray leaves the page as its slide ends, and the browser may then call the
+# whole slide cancelled, at 0.3 s or a frame later; one cut short is not counted.
 TRAY_TOP = "Math.round($('today-tray').getBoundingClientRect().top)"
 DIM = "Math.round(100 * getComputedStyle($('today-tray'), '::backdrop').opacity)"
-SLID = """() => { window.__slid = []; $('today-tray').addEventListener('transitionend', (e) => {
-  if (e.target === $('today-tray') && e.propertyName === 'transform') __slid.push(e.elapsedTime); }); }"""
+SLID = """() => { window.__slid = []; for (const type of ['transitionend', 'transitioncancel']) $('today-tray').addEventListener(type, (e) => {
+  if (e.target !== $('today-tray') || e.propertyName !== 'transform') return;
+  if (type === 'transitionend') __slid.push(e.elapsedTime); else if (e.elapsedTime >= .3) __slid.push(.3); }); }"""
 
 
 def tray_at(page, top):
