@@ -684,4 +684,4 @@ def test_on_a_mac_no_proof_lifts_the_release_rule(monkeypatch):
         assert "webchat-pair.py" in fix and "with no step" in fix
     assert ts.daemon_problem(ts.NodeFacts(frozenset({1}), "1.98.2"), blocked=False) == ("", "")
     level, detail, fix = ts.posture(ts.NodeFacts(frozenset({1}), "1.106.4"), blocked=True)
-    assert level == "warn" and ts.MAC_WAIT in detail and fix == ""
+    assert level == "info" and ts.MAC_WAIT in detail and fix == ""  # no step on a Mac: the light stays quiet

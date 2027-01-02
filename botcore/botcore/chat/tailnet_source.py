@@ -954,7 +954,8 @@ def _judged_posture(facts: NodeFacts, *, socket_path: str, tcp_mode: str, blocke
                 f"old checks until {grace_date(grace_until)} only; from then the web chat takes the "
                 "pairing token only, unless one of the two steps is done", both)
     if problem and DARWIN:
-        return ("warn", f"{problem}, so {MAC_WAIT}", "")
+        # Pairing by code is the strict way, and a Mac has no step to take: nothing to warn of.
+        return ("info", f"{problem}, so {MAC_WAIT}", "")
     if problem:
         return ("warn", f"{problem}, so the web chat takes the pairing token only", both)
     basis = ("the assistant's account cannot use tailscaled's local API" if blocked
