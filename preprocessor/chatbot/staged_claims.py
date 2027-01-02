@@ -74,6 +74,8 @@ STAGED_ACTION_FILES = (
     # {"site"|"overleaf": ..., "commit": "<sha>", "thread_ts": ...}.
     ("publish", "pending-publish.json"),
     ("browser", "pending-browser.json"),
+    # A Teams message (teams_cards.py): {"chat_id" or "email": ..., "body": ...}.
+    ("teams_chat", "pending-teams-chat.json"),
     # A Google sign-in link for the user (google_signin.py):
     # {"account": "<address>", "service": "drive", "thread_ts": ...}. The
     # bot posts the link; nothing is signed in until the user approves.
@@ -118,6 +120,7 @@ PUBLISH_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
 GOOGLE_SIGNIN_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
                                    if f[0] == "google_signin")
 BROWSER_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES if f[0] == "browser")
+TEAMS_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES if f[0] == "teams_chat")
 PLUGIN_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
                             if f[0].startswith("plugin_card:"))
 

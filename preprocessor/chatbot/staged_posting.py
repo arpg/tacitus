@@ -18,6 +18,7 @@ from preprocessor.chatbot.event_cards import (
 from preprocessor.chatbot.plugin_cards import (
     _post_browser_card, _post_plugin_card, _post_publish_card,
 )
+from preprocessor.chatbot.teams_cards import _post_teams_card
 
 log = logging.getLogger("ea-chat-bot")
 
@@ -150,6 +151,8 @@ def _post_staged_action(channel: str, thread_ts: str | None,
         _post_publish_card(channel, thread_ts, act)
     elif kind == "browser":
         _post_browser_card(channel, thread_ts, act)
+    elif kind == "teams_chat":
+        _post_teams_card(channel, thread_ts, act)
     elif kind == "google_signin":
         _google_signin_action(channel, thread_ts, act)
 

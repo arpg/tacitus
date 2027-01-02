@@ -3101,11 +3101,12 @@ The buttons the bot posts fall into two groups:
 
 - **Gated** (`approve_send`, `approve_schedule_send`, `approve_event`,
   `approve_event_update`, `approve_event_delete`, `plugin_card_approve`,
-  `approve_publish`): each button creates a one-time token after
+  `approve_publish`, `approve_teams_chat`): each button creates a one-time token after
   `_verify_button_user()` confirms that the press is the owner's. A
   plugin card's token is valid for that card and that exact item
   (`plugin_cards.mint_token`, docs/plugins.md); a publish card's token
-  is valid for that target, commit, and base.
+  is valid for that target, commit, and base; a Teams card's token is
+  valid for that chat or person and that exact text.
 - **Un-gated by nature**: the matching `cancel_*` buttons (they only
   replace the block with a status line), `sent_myself` (closes a ledger
   item the user says they already handled from Outlook), and the App

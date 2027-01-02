@@ -59,6 +59,7 @@ NEEDED = {
     "Tasks.ReadWrite": "Microsoft To Do lists (create-todo)",
     "People.Read": "a person's address by name (resolve-contact) or by id (Teams keep rules)",
     "Chat.Read": "Teams chats in the briefing, on a token of its own",
+    "Chat.ReadWrite": "the Send button on a Teams message, on a token of its own",
     "User.Read": "the sign-in: the account's own name",
 }
 SIGN_IN = ("openid", "profile", "offline_access", "email")

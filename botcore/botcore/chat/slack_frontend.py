@@ -478,7 +478,7 @@ def _render_letter(card: ConfirmationCard) -> list[dict]:
 
 
 def _render_browser(card: ConfirmationCard) -> list[dict]:
-    # A form approval must show the whole bound payload. The generic
+    # A form or Teams approval must show the whole bound payload. The generic
     # status renderer truncates long cards; plain text also prevents a
     # form label or answer from disguising a link or mentioning a user.
     text = "\n".join(_ct.strip_inert(line) for line in [card.title, *card.lines])
@@ -486,7 +486,7 @@ def _render_browser(card: ConfirmationCard) -> list[dict]:
               for chunk in _chunks(text, 2800)]
     blocks += [_actions_block(card, [_button(a) for a in card.actions])]
     if len(blocks) > MAX_BLOCKS:
-        raise ChatError("form approval is too large to display in full")
+        raise ChatError("this card is too large to display in full")
     return blocks + _footer(card)
 
 
@@ -500,6 +500,7 @@ RENDERERS = {
     "publish": _render_plain,
     "signin": _render_plain,
     "browser": _render_browser,
+    "teams_chat": _render_browser,
     "bulk": _render_plain,
     "close": _render_plain,
     "replies": _render_plain,

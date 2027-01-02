@@ -3167,6 +3167,51 @@ def cmd_get_teams_chats(args):
     print(json.dumps({"status": "ok", "chats": chats}, indent=2))
 
 
+def cmd_send_chat(args):
+    """Send one Teams message: the bot's verb after the Send press. With
+    --check nothing is sent: it prints who would get it and the subject the
+    approval must name (graph_client.teams_subject)."""
+    body = Path(args.body_file).read_text(encoding="utf-8")
+    chat_id, email = args.chat_id or "", (args.email or "").strip()
+    out = None
+    if not body.strip():
+        out = {"status": "blocked", "error": "the message has no text"}
+    elif len(body) > graph.TEAMS_TEXT_MAX:
+        out = {"status": "blocked", "error": f"the message is over {graph.TEAMS_TEXT_MAX} characters"}
+    elif email and not re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+", email):
+        out = {"status": "blocked", "error": "that is not one email address"}
+    if out:
+        print(json.dumps(out))
+        return
+    subject = graph.teams_subject(chat_id, email, body)
+    try:
+        if args.check:
+            if chat_id:
+                people = graph.teams_chat_people(chat_id)
+            else:
+                graph._chat_write_token()
+                people = [email]
+            out = ({"status": "ok", "people": people, "subject_id": subject} if people
+                   else {"status": "error", "error": "Microsoft names nobody else in that chat"})
+        elif not args.confirm_token or not _validate_and_consume_token(args.confirm_token, "chat", subject):
+            out = {"status": "blocked", "error": "no valid approval for this text and this chat; "
+                                                 "stage pending-teams-chat.json for the Send button"}
+        else:
+            out = graph.send_teams_message(chat_id, email, body, confirm_token=graph.issue_inprocess_approval("chat", subject))
+    except graph.TeamsSendUnavailable as e:
+        out = {"status": "unavailable", "error": str(e)}
+    except Exception as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        if status and status < 500:
+            out = {"status": "error", "error": f"Microsoft refused the request ({status}), so nothing was sent"}
+        elif args.check:
+            out = {"status": "error", "error": f"the chat could not be read ({type(e).__name__})"}
+        else:
+            out = {"status": "unknown", "error": "Microsoft did not confirm the message. Look in Teams "
+                                                 f"before you send it again ({type(e).__name__})"}
+    print(json.dumps(out, indent=2))
+
+
 def cmd_resolve_contact(args):
     """Resolve a person's name to their email via the People API."""
     import requests
@@ -3301,7 +3346,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--action", required=True,
                    choices=["send", "create_event", "update_event", "delete_event",
                             "create_google_event", "update_google_event",
-                            "delete_google_event",
+                            "delete_google_event", "chat",
                             # A tap on the Outlook sign-in card (outlook_signin.py)
                             # or the AI one (hosted_signin.py): the id is the
                             # card's one-time nonce.
@@ -3383,6 +3428,16 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Recent Teams 1:1 and group chats through Graph (Chat.Read)")
     p.add_argument("--days", type=int, default=1, help="Look-back window in days")
     p.set_defaults(func=cmd_get_teams_chats)
+
+    # send-chat (the bot's verb: --check before the card, then --confirm-token)
+    p = sub.add_parser("send-chat", allow_abbrev=False, help="Send a Teams message (button only)")
+    who = p.add_mutually_exclusive_group(required=True)
+    who.add_argument("--chat-id", help="An existing chat, from get-teams-chats")
+    who.add_argument("--email", help="One person; their 1:1 chat is made if there is none")
+    p.add_argument("--body-file", required=True, help="The message, plain text")
+    p.add_argument("--check", action="store_true", help="Say who would get it; send nothing")
+    p.add_argument("--confirm-token", default=None, help="One-time approval token")
+    p.set_defaults(func=cmd_send_chat)
 
     # create-event (requires --confirm-token when attendees are specified)
     p = sub.add_parser("create-event", allow_abbrev=False)
