@@ -1375,6 +1375,7 @@ function talkHead() {
   ctl.classList.toggle('room', sq); ctl.style.setProperty('--room-color', (sq && place.color) || '');
   if (sq) ctl.dataset.room = place.id; else delete ctl.dataset.room;
   $('thread').classList.toggle('in-thread', open);
+  drawTag();
   // A project's thread opened from Everything: the project in the header, a tap that picks it.
   const pj = $('thread-proj');
   pj.hidden = !away;
@@ -2678,6 +2679,7 @@ function keepPlace(ch, tk) {
 async function openChannel(ch, token, back = false) {
   const kind = (chan(ch) || {}).kind, key = listKey();
   $('text').placeholder = `Message ${kind === 'main' ? B.assistant : channelName(chan(ch))}`;
+  drawTag();
   S.nodes = new Map();
   if (!S.threads.has(key) || S.threads.get(key).loading) {
     $('messages').replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
@@ -3100,14 +3102,26 @@ function target() {
   return chan(ch) ? { ch, tk: tk && tk !== NEW_THREAD ? tk : null } : { ch: S.channel, tk: null };
 }
 
-// A draft per place (a conversation, or a new one in a channel): the words
-// and the files the owner left there stay with it, come back on the return,
-// and go with a send. Web Storage keeps the words and the files' names, a
-// key per place, the newest DRAFTS_KEPT; a file's bytes stay in this page.
+function drawTag() {
+  const { ch, tk } = target(), tag = $('tag'), room = chan(S.tag);
+  const everything = S.placed && !tk && (chan(ch) || {}).kind === 'main';
+  tag.hidden = !everything || !(S.tag || S.channels.some((c) => projectRoom(c) && !c.archived));
+  if (!everything) return;
+  const name = room ? channelName(room) : S.tag ? 'Project unavailable' : '';
+  tag.setAttribute('aria-label', name ? `Project: ${name}. Change project` : 'Choose a project for this message');
+  tag.title = name || 'Choose a project for this message';
+  tag.classList.toggle('on', Boolean(name));
+  tag.style.setProperty('--room-color', room?.color || '');
+  $('text').placeholder = `Message ${room ? name : B.assistant}`;
+}
+
+// A draft per place (a conversation, or a new one in a channel) keeps its
+// words, files and project tag. Web Storage keeps the words, file names
+// and chosen project for the newest drafts. A file's bytes stay in this page.
 const DRAFT_KEY = 'tacitus-draft:';
 const DRAFTS_KEPT = 50;
 const MAX_FILES = 10, MAX_BYTES = 50 * 1024 * 1024; // one message's files, as the bot takes them
-Object.assign(S, { drafts: new Map(), draftAt: null, pending: [] }); // place -> {text, files, at, lost}
+Object.assign(S, { drafts: new Map(), draftAt: null, pending: [], tag: '' }); // place -> {text, files, tag, at, lost}
 const placeOf = (ch, tk) => (ch ? tkey(ch, tk || NEW_THREAD) : '');
 const draftIn = (d) => Boolean(d && (d.text.trim() || d.files.length));
 const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_KEY));
@@ -3115,7 +3129,8 @@ const readDraft = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {
 try {
   for (const k of draftKeys()) {
     const d = readDraft(k);
-    if (typeof d.text === 'string') S.drafts.set(k.slice(DRAFT_KEY.length), { text: d.text, files: [], lost: Array.isArray(d.files) ? d.files : null, at: d.at || 0 });
+    if (typeof d.text === 'string') S.drafts.set(k.slice(DRAFT_KEY.length), { text: d.text, files: [], tag: typeof d.tag === 'string' ? d.tag : '',
+      lost: Array.isArray(d.files) ? d.files : null, at: d.at || 0 });
   }
 } catch { /* no storage: drafts last this visit */ }
 
@@ -3123,7 +3138,7 @@ function keepDraft(place) {
   const d = S.drafts.get(place);
   try {
     if (!draftIn(d)) { localStorage.removeItem(DRAFT_KEY + place); return; }
-    localStorage.setItem(DRAFT_KEY + place, JSON.stringify({ text: d.text, files: d.files.map((f) => f.name), at: d.at }));
+    localStorage.setItem(DRAFT_KEY + place, JSON.stringify({ text: d.text, files: d.files.map((f) => f.name), tag: d.tag || undefined, at: d.at }));
     const keys = draftKeys();
     if (keys.length > DRAFTS_KEPT) {
       keys.map((k) => [k, readDraft(k).at || 0]).sort((a, b) => b[1] - a[1]).slice(DRAFTS_KEPT).forEach(([k]) => localStorage.removeItem(k));
@@ -3137,7 +3152,7 @@ function saveDraft() {
   const place = S.draftAt;
   if (!place || S.editing) return;
   const had = draftIn(S.drafts.get(place));
-  const d = { text: $('text').value, files: [...S.pending], at: Date.now() };
+  const d = { text: $('text').value, files: [...S.pending], tag: S.tag, at: Date.now() };
   if (draftIn(d)) S.drafts.set(place, d); else S.drafts.delete(place);
   keepDraft(place);
   if (had !== draftIn(d)) renderThreads(); // its card's Draft mark
@@ -3156,6 +3171,8 @@ function swapDraft() {
   const d = S.drafts.get(place) || { text: '', files: [] };
   $('text').value = d.text;
   S.pending = [...d.files];
+  S.tag = d.tag || '';
+  drawTag();
   grow();
   renderPending();
   note(d.lost && d.lost.length ? `Attach again: ${d.lost.join(', ')}. A file does not stay when the app closes.` : '');
@@ -3304,13 +3321,15 @@ async function submit(build, text, files, to = null) {
   $('composer').classList.add('busy');
   try {
     const m = await sending(() => build(ch, tk), () => note(`${B.assistant} is not answering (a restart?). Trying again.`));
+    if (to?.from && place === S.draftAt && S.tag === ch && $('text').value === text && S.pending.every((f) => files.includes(f))) S.tag = '';
     sent(place, text, files);
+    drawTag();
     note('');
     if (m && m.id) ingest(m);
     if (m && m.suggest) { S.offers.set(tkey(ch, m.thread_key), m.suggest); drawSuggest(); }
     // A message moved to a project (the move offer) shows that project's channel, its new thread at the foot; a
     // message in a channel stays there, its row at the foot, where the reply line shows the answer coming.
-    if (to && m && m.thread_key) goTo(hashFor(ch));
+    if (to && m && m.thread_key && (!to.from || place === S.draftAt)) goTo(hashFor(ch));
   } catch (e) {
     note(`Not sent: ${e.message}`);
   } finally {
@@ -3323,16 +3342,19 @@ async function submit(build, text, files, to = null) {
 // request; the bot posts the files in order in the conversation and
 // Tacitus reads them as one message. Away from home the relay takes at most
 // RELAY_MAX_BODY in a request, so larger files wait for the own network.
-// With a project picked the conversation on show is the project's, so the message goes there.
+// A project tag routes this new message from Everything to the chosen project.
 async function send() {
   // A pairing link signs a browser in: it opens there and is never sent (the bot refuses it as well, and ends its code).
   if (/(?:#|%23)tp=[\w-]{16,}/i.test($('text').value)) { note('Not sent: this holds a pairing link. Open the link in the browser to pair. Never send it in the chat.'); return; }
   if (S.editing) return saveEdit();
   const text = $('text').value, files = [...S.pending];
   if (!text.trim() && !files.length) return;
-  const n = sendNonce();
+  const { ch, tk } = target(), tagged = !tk && (chan(ch) || {}).kind === 'main' && S.tag;
+  const room = tagged ? chan(tagged) : null;
+  if (tagged && (!projectRoom(room) || room.archived)) { note('That project is unavailable. Choose another project or No project.'); return; }
+  const n = sendNonce(), to = room ? { ch: room.id, tk: null, from: placeOf(ch, tk) } : null;
   if (!files.length) {
-    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files);
+    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files, to);
     return;
   }
   const total = files.reduce((sum, f) => sum + f.size, 0);
@@ -3350,7 +3372,7 @@ async function send() {
     if (tk) fd.append('thread_key', tk);
     fd.append('nonce', n);
     return call('POST', `/channels/${enc(ch)}/files`, fd);
-  }, text, files);
+  }, text, files, to);
 }
 
 // A project's channel: a message sent there starts a thread of its own (`from`: the draft the words leave).
@@ -5756,47 +5778,57 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
 // a pinned one first in its group. A row picks its project and closes the menu. The arrows move, Enter opens, Escape
 // closes. New project is at its foot. With a mouse the field has the focus; on a touch screen Close has it, so no
 // keyboard rises until the field is tapped.
-const EX = { by: 'active', at: 0, rows: [] };
+const EX = { by: 'active', at: 0, rows: [], compose: false };
 const EX_BY = [['active', 'Open'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
 const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
+const exHere = () => EX.compose ? chan(S.tag) || mainChannel() : placeNow();
 function exDraw(pin = document.activeElement?.closest('#ex-list .ex-pin')?.closest('[data-room]')?.dataset.room) {
-  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter(projectRoom), main = mainChannel(), here = placeNow();
+  const terms = wordsOf(fold($('ex-q').value.trim())), places = EX.compose ? rooms() : S.channels.filter(projectRoom), main = mainChannel(), here = exHere();
+  const mainName = EX.compose ? 'No project' : 'Everything';
   const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
-  $('ex-by').hidden = !EX_BY.some(([k]) => k !== 'active' && counts[k]);
+  $('ex-by').hidden = EX.compose || !EX_BY.some(([k]) => k !== 'active' && counts[k]);
   $('ex-by').replaceChildren(...EX_BY.filter(([k]) => k === 'active' || counts[k]).map(([k, label]) => h('button', { type: 'button',
     class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); if (!phoneHere()) $('ex-q').focus(); } },
   label, h('span', { class: 'n' }, String(counts[k])))));
-  EX.rows = places.filter((c) => exState(c) === EX.by && (!terms.length || fits(terms, `${channelName(c)} ${roomSlug(c)}`)))
+  EX.rows = places.filter((c) => (EX.compose || exState(c) === EX.by) && (!terms.length || fits(terms, `${channelName(c)} ${roomSlug(c)}`)))
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || waitingIn(b) - waitingIn(a) || (b.last_at || 0) - (a.last_at || 0));
   const domains = [...new Set(EX.rows.map((c) => (c.project || {}).domain || ''))];
   const dom = (c) => (c.project || {}).domain || '';
   if (domains.length > 1) EX.rows.sort((a, b) => Number(!dom(a)) - Number(!dom(b)) || dom(a).localeCompare(dom(b))); // no domain: Other, last
-  if (main && EX.by === 'active' && (!terms.length || fits(terms, 'Everything'))) EX.rows.unshift(main);
+  if (main && EX.by === 'active' && (!terms.length || fits(terms, mainName))) EX.rows.unshift(main);
   EX.at = Math.min(EX.at, Math.max(0, EX.rows.length - 1));
   let group = null;
   $('ex-list').replaceChildren(...EX.rows.flatMap((c, i) => {
-    const room = c.kind === 'room', name = room ? channelName(c) : 'Everything', d = dom(c);
+    const room = c.kind === 'room', name = room ? channelName(c) : mainName, d = dom(c);
     const head = room && domains.length > 1 && d !== group ? h('li', { class: 'f-head', role: 'presentation' }, cap(d) || 'Other') : null;
     if (room) group = d;
-    const w = room ? waitingIn(c) : waitingAll(), meta = room && c.last_at ? when(c.last_at, true) : '';
+    const w = EX.compose ? 0 : room ? waitingIn(c) : waitingAll(), meta = !EX.compose && room && c.last_at ? when(c.last_at, true) : '';
     return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row' + (room ? ' room' : '') + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
       'data-room': room ? c.id : null, 'aria-current': c === here ? 'true' : null,
       css: c.color ? { '--room-color': c.color } : null, onclick: (e) => { if (!e.target.closest('button')) exGo(c); } },
-    h('span', { class: 'f-main' }, h('span', { class: 'f-title', title: name }, name, newIn(room ? c.id : EVERY) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
+    h('span', { class: 'f-main' }, h('span', { class: 'f-title', title: name }, name, !EX.compose && newIn(room ? c.id : EVERY) ? newDot() : null), meta ? h('span', { class: 'f-detail' }, meta) : null),
     w ? h('span', { class: 'badge', 'aria-label': `${w} waiting` }, String(w)) : null,
-    !room || c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
+    EX.compose || !room || c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
       'aria-label': c.pinned ? `Unpin ${name}` : `Pin ${name} to the top of the list`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
-    room ? h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${name}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯') : null)];
+    room && !EX.compose ? h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${name}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯') : null)];
   }).filter(Boolean), ...(EX.rows.length ? [] : [h('li', { class: 'f-head', role: 'presentation' }, terms.length ? 'No project has those words.' : 'None here.')]));
   if (EX.rows.length) $('ex-q').setAttribute('aria-activedescendant', `ex-${EX.at}`); else $('ex-q').removeAttribute('aria-activedescendant');
   if (pin && $('explorer').open) $('ex-list').querySelector(`[data-room="${CSS.escape(pin)}"] .ex-pin`)?.focus({ preventScroll: phoneHere() });
 }
-function exGo(c) { $('explorer').close(); goTo(hashFor(c.id)); }
+function exGo(c) {
+  $('explorer').close();
+  if (!EX.compose) { goTo(hashFor(c.id)); return; }
+  if ($('tag').hidden) return;
+  S.tag = projectRoom(c) ? c.id : '';
+  drawTag();
+  saveDraft();
+  $('text').focus();
+}
 async function exPin(c) {
   try { apply('channel', await call('PATCH', `/channels/${enc(c.id)}`, { pinned: !c.pinned })); } catch (e) { toast(`Not changed: ${e.message}`); return; }
   exDraw(c.id);
 }
-function openExplorer() {
+function openExplorer(compose = false) {
   if (!$('explorer')) {
     const field = h('input', { id: 'ex-q', type: 'search', placeholder: 'Find a project', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go',
       'aria-label': 'Find a project', role: 'combobox', 'aria-controls': 'ex-list', 'aria-expanded': 'true' });
@@ -5816,11 +5848,13 @@ function openExplorer() {
     });
     document.body.append(dlg);
   }
-  $('ex-new').parentNode.hidden = !roomsOn();
-  Object.assign(EX, { by: 'active', at: 0 });
+  $('ex-new').parentNode.hidden = compose || !roomsOn();
+  $('explorer').classList.toggle('compose-project', compose);
+  $('explorer').setAttribute('aria-label', compose ? 'Choose a project for this message' : 'Projects');
+  Object.assign(EX, { by: 'active', at: 0, compose });
   $('ex-q').value = '';
   exDraw();
-  EX.at = Math.max(0, EX.rows.indexOf(placeNow())); // the cursor starts on the picked row
+  EX.at = Math.max(0, EX.rows.indexOf(exHere())); // the cursor starts on the picked row
   exDraw();
   if (!$('explorer').open) $('explorer').showModal();
   $(`ex-${EX.at}`)?.scrollIntoView({ block: 'nearest' }); // a long list: the picked row in view
@@ -6384,6 +6418,7 @@ async function init() {
   $('messages').addEventListener('scroll', () => { if (!S.halted && !inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
   $('to-channel').addEventListener('click', () => goBack(backHash()));
   $('all-rooms').addEventListener('click', () => openExplorer());
+  $('tag').addEventListener('click', () => openExplorer(true));
   $('give-file').addEventListener('click', () => $('give-input').click());
   $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });

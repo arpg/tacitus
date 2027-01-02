@@ -1,0 +1,1 @@
++40  Restore the project tag for new chat drafts in Everything and reuse the Projects picker

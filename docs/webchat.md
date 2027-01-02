@@ -2943,6 +2943,12 @@ closes, with words in the field too. New project is at its foot, and
 with no way to make a project the menu has no foot. An open menu is drawn again when a
 project changes (a `channel` event), not at each new message.
 
+In Everything, the tag beside the composer opens the same picker to
+choose a project for the current draft. The list stays on Everything
+while you write. Sending starts a new conversation in the chosen
+project, with the draft's attachments, and opens that project's list.
+No project clears the choice. Draft text keeps its choice across reloads.
+
 **A project's own conversation is its room.** The room (kind `room`) is
 the project's one conversation: its own long-lived session, its
 registry row (`ea_channels.py`), its project pack and its room slices,

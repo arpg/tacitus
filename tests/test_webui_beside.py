@@ -574,15 +574,16 @@ def test_a_message_in_a_picked_project_goes_to_its_conversation(app, width):
     """With a project picked the box sends to that project's conversation
     as a thread of its own, where its turn has the project's context. Words
     typed under Everything stay in Everything's draft: the project's box
-    is empty, and they are back with Everything. The box has no project
-    tag. New project, in the Projects menu, asks the bot for a room."""
+    is empty, and they are back with Everything. The tag is only in
+    Everything. New project, in the Projects menu, asks the bot for a room."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     talk_open(page)
-    expect(page.locator("#tag, #tag-box")).to_have_count(0)
+    expect(page.locator("#tag")).to_be_visible()
     page.fill("#text", "A thought for later")
     pick(page, "Example project")
+    expect(page.locator("#tag")).to_be_hidden()
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     expect(page.locator("#text")).to_have_value("")
     page.fill("#text", "Add the field notes to the paper")
@@ -606,6 +607,51 @@ def test_a_message_in_a_picked_project_goes_to_its_conversation(app, width):
     if width < 900:  # the request's conversation has a phone's screen: back to the list, where the top row is
         page.click("#to-channel")
     expect(project_row(page, name="Spring workshop")).to_be_visible()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_new_chat_from_everything_can_be_tagged_before_sending(app, width):
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+
+    page, stub, errors = open_at(app, width)
+    talk_open(page)
+    tag = page.locator("#tag")
+    words = "Use these field notes in the workshop"
+    page.fill("#text", words)
+    tag.click()
+    picker = page.get_by_role("dialog", name="Choose a project for this message")
+    picker.get_by_role("option", name="Example project").click()
+    expect(page.locator("#talk-name")).to_have_text("Everything")
+    expect(page.locator("#text")).to_have_value(words)
+    expect(tag).to_have_attribute("aria-label", "Project: Example project. Change project")
+    tag.click()
+    picker.get_by_role("option", name="No project").click()
+    expect(tag).to_have_attribute("aria-label", "Choose a project for this message")
+    expect(page.locator("#text")).to_have_value(words)
+    tag.click()
+    picker.get_by_role("option", name="Example project").click()
+    if width < 900:
+        page.set_input_files("#file", {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"Field notes"})
+        expect(page.locator("#pending")).to_contain_text("notes.txt")
+    else:
+        page.reload()
+        expect(page.locator("#text")).to_have_value(words)
+        expect(tag).to_have_attribute("aria-label", "Project: Example project. Change project")
+    page.press("#text", "Enter")
+    wait_for(lambda: (stub.posts[-1]["channel"], stub.posts[-1]["text"], stub.posts[-1]["thread_key"]),
+             equals=(W.ROOM, words, None))
+    if width < 900:
+        wait_for(lambda: stub.posts[-1]["file"]["name"], equals="notes.txt")
+    expect(page.locator("#talk-name")).to_have_text("Example project")
+    page.locator("#messages .trow", has_text=words).last.locator(".rline").click()
+    expect(page.locator("#thread-title")).to_be_visible()
+    expect(tag).to_be_hidden()
+    page.click("#to-channel")
+    pick(page)
+    expect(tag).to_have_attribute("aria-label", "Choose a project for this message")
+    expect(page.locator("#text")).to_have_value("")
     assert not errors, errors
 
 
