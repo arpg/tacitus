@@ -136,13 +136,13 @@ def test_opening_chat_keeps_its_place_when_an_old_picture_loads(browser, stub_fa
         if reading_back:
             page.eval_on_selector("#messages", "(box) => { box.scrollTop = 50; }")
             settled(page)  # deliver the scroll event before the picture loads
-            assert not page.evaluate("nearBottom()")
+            wait_for(lambda: not page.evaluate("nearBottom()"))
 
         held[0].continue_()
         wait_for(lambda: page.locator("img[alt='late.png']").evaluate("(img) => img.naturalWidth > 0"))
         settled(page)
         if reading_back:
-            assert page.locator("#messages").evaluate("(box) => box.scrollTop") == 50
+            wait_for(lambda: page.locator("#messages").evaluate("(box) => box.scrollTop"), equals=50)
         else:
             expect(newest).to_be_in_viewport(ratio=1)
         assert not errors, errors

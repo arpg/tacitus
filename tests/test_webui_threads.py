@@ -199,7 +199,7 @@ def test_reopening_the_installed_phone_app_returns_the_list_to_the_latest_chat(a
     expect(reply).not_to_be_in_viewport()
     page.evaluate("reopen()")
     settled(page)
-    assert page.evaluate("$('messages').scrollTop") == 250
+    wait_for(lambda: page.evaluate("$('messages').scrollTop"), equals=250)
     assert not errors, errors
 
 
