@@ -107,6 +107,49 @@ def test_a_picture_with_no_size_in_its_record_still_draws(app):
     assert not errors, errors
 
 
+@pytest.mark.parametrize("reading_back", [False, True], ids=["at-the-bottom", "reading-older-rows"])
+def test_opening_chat_keeps_its_place_when_an_old_picture_loads(browser, stub_factory, reading_back):
+    from playwright.sync_api import expect
+
+    url, stub = stub_factory()
+    data = png(300, 1500)
+    stub.files["late"] = ("late.png", "image/png", data)
+    for i in range(10):
+        stub.add(W.MAIN, f"Earlier question {i}", author="owner")
+    stub.add(W.MAIN, "A picture from an older client", author="owner",
+             file={"id": "late", "name": "late.png", "mimetype": "image/png", "size": len(data)})
+    stub.add(W.MAIN, "The latest question", author="owner")
+
+    context = browser.new_context(viewport={"width": PHONE[0], "height": PHONE[1]}, has_touch=True,
+                                  service_workers="block")
+    try:
+        context.add_init_script("Object.defineProperty(navigator, 'standalone', {value: true})")
+        page = context.new_page()
+        held, errors = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/api/files/late", lambda route: held.append(route))
+        page.goto(url, wait_until="domcontentloaded")
+        wait_for(lambda: held)
+        newest = page.locator("#messages .trow").last
+        expect(newest).to_contain_text("The latest question")
+        expect(newest).to_be_in_viewport(ratio=1)
+        if reading_back:
+            page.eval_on_selector("#messages", "(box) => { box.scrollTop = 50; }")
+            settled(page)  # deliver the scroll event before the picture loads
+            wait_for(lambda: not page.evaluate("nearBottom()"))
+
+        held[0].continue_()
+        wait_for(lambda: page.locator("img[alt='late.png']").evaluate("(img) => img.naturalWidth > 0"))
+        settled(page)
+        if reading_back:
+            wait_for(lambda: page.locator("#messages").evaluate("(box) => box.scrollTop"), equals=50)
+        else:
+            expect(newest).to_be_in_viewport(ratio=1)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
 def test_a_size_that_is_no_size_is_left_out(app):
     page, _stub, errors = app()
     wait_for(lambda: page.evaluate("""() => [[0, 5], [-3, 5], ['9', 5], [2.5, 5], [null, 5], [5, undefined]].map(([width, height]) =>
