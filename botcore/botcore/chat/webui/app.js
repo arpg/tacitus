@@ -2002,8 +2002,8 @@ const chatsPart = (box, got) => { const list = (got || []).filter((c) => !backst
   if (!list.length) return null;
   const old = box.querySelector('details.h-chats'), all = S.chatsAll || list.length <= 6;
   return h('details', { class: 'h-card h-chats', open: !old || old.open }, h('summary', {}, `Conversations not done (${list.length})`),
-    h('ul', {}, (all ? list : list.slice(0, 5)).map((c) => h('li', {}, h('a', { class: 'h-row', href: c.href, title: c.detail || null }, h('span', { class: 'h-title' }, c.title),
-      h('span', { class: `sticker st-${c.state}` + (c.stale ? ' stale' : '') }, STICKERS[c.state] + (c.stale ? ` · ${ageDays(c.at)}` : '')))))),
+    h('ul', {}, (all ? list : list.slice(0, 5)).map((c) => h('li', {}, h('a', { class: 'h-row', href: c.href, title: [c.title, STICKERS[c.state], c.detail].filter(Boolean).join(' · ') }, h('span', { class: 'h-title' }, c.title),
+      h('span', { class: 'h-when' + (c.state === 'needs_you' && !c.stale ? ' now' : '') }, c.stale ? ageDays(c.at) : STICKERS[c.state]))))),
     all ? null : h('button', { type: 'button', id: 'chats-all', class: 'btn plain small', onclick: () => { S.chatsAll = true; renderThreads(); } }, `Show ${list.length - 5} more`)); };
 
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.

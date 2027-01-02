@@ -259,8 +259,8 @@ def test_conversations_not_done_are_under_the_list_until_done(app, width):
     expect(part.locator("li")).to_have_count(5)
     part.get_by_role("button", name="Show 3 more").click()
     expect(part.locator("li")).to_have_count(8)
-    expect(part.locator("li").first.locator(".sticker")).to_have_text("Needs you")
-    expect(part.locator("li").last.locator(".sticker")).to_contain_text("Waiting · ")
+    expect(part.locator("li").first.locator(".h-when.now")).to_have_text("Needs you")
+    expect(part.locator("li").last.locator(".h-when:not(.now)")).to_contain_text("day")  # a quiet one: how long
     stub.set_state(W.MAIN, tk, "done", "owner")
     expect(part.locator("summary")).to_have_text("Conversations not done (7)")  # at once, before the bot's next look
     part.locator("summary").click()

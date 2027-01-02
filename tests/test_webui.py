@@ -355,7 +355,7 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
 # that sends or creates (docs/webchat.md, One orange).
 WAITS = {".req:is(.u-soon, .u-overdue)", ".h-block:is(.u-soon, .u-overdue):hover", ".req-flag", ".st-needs_you", ".badge",
          ".card:not([data-undo]):has(.card-actions, .answer-ctl)", ".w-card",
-         '.card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn'}
+         '.card:has(.card-title > .emoji[title=":lock:"]) .card-actions .btn.primary:not(.danger), .w-btn', ".h-chats .h-when.now"}
 
 
 def test_one_orange_one_ground_and_no_raised_box():
