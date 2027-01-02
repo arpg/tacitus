@@ -449,6 +449,7 @@ invoke_claude() {{
             'DISALLOWED_TOOLS=""\nSTRIP_PREAMBLE_MAX_LINES=12\nPROMPT="AGENT PROMPT SENTINEL"\n'
             f'CLAUDE_OUTPUT=$(cat "{draft_file}")\n'
             'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
+            'with_graph_secret() { "$@"; }\n'
             + block
             + '\nprintf "%s" "$CLAUDE_OUTPUT"\n'
         )
@@ -501,6 +502,7 @@ def test_run_agent_audit_block_is_skipped_for_other_agents_and_bad_drafts():
             f'AGENT="{agent}"\nVALIDATION="{validation}"\nMODEL="opus"\nALLOWED_TOOLS=""\n'
             'DISALLOWED_TOOLS=""\nSTRIP_PREAMBLE_MAX_LINES=12\nPROMPT="p"\nCLAUDE_OUTPUT=":sunny: x"\n'
             'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
+            'with_graph_secret() { "$@"; }\n'
             + _shell_block().replace('AUDIT_SUMMARY=""',
                                      'invoke_claude() { echo "MUST NOT BE CALLED" >&2; exit 9; }\nAUDIT_SUMMARY=""')
             + '\nprintf "%s|%s" "$CLAUDE_OUTPUT" "$AUDIT_SUMMARY"\n'
@@ -630,6 +632,7 @@ invoke_claude() {
         'DISALLOWED_TOOLS=""\nSTRIP_PREAMBLE_MAX_LINES=12\nPROMPT="AGENT PROMPT SENTINEL"\n'
         f'CLAUDE_OUTPUT=$(cat "{draft_file}")\n'
         'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
+        'with_graph_secret() { "$@"; }\n'
         + block + '\nprintf "%s" "$CLAUDE_OUTPUT"\n'
     )
     r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300,

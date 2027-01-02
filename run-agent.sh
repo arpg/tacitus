@@ -63,8 +63,17 @@ except Exception:
 sys.exit(0 if on else 1)
 PY
 then
+    # Kept in a variable of this shell alone, never exported: the owner's own
+    # steps that reach Graph get it back (with_graph_secret). An app that
+    # signs in with a secret cannot renew its token without it.
+    _graph_secret="${GRAPH_CLIENT_SECRET:-}"
     unset GRAPH_CLIENT_SECRET
 fi
+# Run an owner step with the Graph client secret in its environment. Never
+# for a step that runs as ea-bot or starts a model.
+with_graph_secret() {
+    if [[ -n "${_graph_secret:-}" ]]; then GRAPH_CLIENT_SECRET="$_graph_secret" "$@"; else "$@"; fi
+}
 
 # Use project venv if available (required on macOS PEP 668; good practice on Linux)
 if [[ -f "$SCRIPT_DIR/.venv/bin/python3" ]]; then
@@ -350,7 +359,7 @@ if [[ -n "$PREPROCESS_MODE" ]]; then
     $RERUN && RERUN_FLAG="--rerun"
     log "Running preprocessor: $PREPROCESS_MODE${RERUN_FLAG:+ (rerun)}"
     PREPROCESS_OK=true
-    "$PYTHON3" "$PREPROCESS" --mode "$PREPROCESS_MODE" --output "$OUTPUT_FILE" \
+    with_graph_secret "$PYTHON3" "$PREPROCESS" --mode "$PREPROCESS_MODE" --output "$OUTPUT_FILE" \
         $RERUN_FLAG 2>&1 | tee -a "$LOG_FILE" || PREPROCESS_OK=false
 
     PREPROCESS_WARNING=""
@@ -1307,7 +1316,7 @@ case "$AGENT" in
             printf '%s' "$CLAUDE_OUTPUT" > "$AUDIT_DRAFT"
             : > "$AUDIT_NOTE"
             set +e
-            AUDIT_COUNTS=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/open_claims_audit.py" prepare \
+            AUDIT_COUNTS=$(EA_DIR="$EA_DIR" with_graph_secret "$PYTHON3" "$SCRIPT_DIR/preprocessor/open_claims_audit.py" prepare \
                 --agent "$AGENT" --post-file "$AUDIT_DRAFT" --briefing "$OUTPUT_FILE" \
                 --out "$AUDIT_JSON" --prompt-file "$AUDIT_PROMPT_FILE" 2>>"$LOG_FILE")
             AUDIT_PREP_RC=$?
@@ -1530,7 +1539,7 @@ fi
 if [[ "$AGENT" == "list-digest" ]]; then
     if [[ "$LIST_DIGEST_DISPOSITION" == "silent" || ( "$LIST_DIGEST_DISPOSITION" == "posted" && "$POST_RC" == "0" ) ]]; then
         set +e
-        ARCHIVE_OUT=$("$PYTHON3" "$SCRIPT_DIR/preprocessor/list_digest.py" archive \
+        ARCHIVE_OUT=$(with_graph_secret "$PYTHON3" "$SCRIPT_DIR/preprocessor/list_digest.py" archive \
             --input "$OUTPUT_FILE" --disposition "$LIST_DIGEST_DISPOSITION" 2>&1)
         ARCHIVE_RC=$?
         set -e

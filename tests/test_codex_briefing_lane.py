@@ -141,7 +141,7 @@ class Lane:
             "LANE_NAME": "Codex" if codex else "Claude", "LANE_MODEL": "codex" if codex else "opus"}
         script = "set -euo pipefail\nCLAUDE_FLAGS=()\n" + "".join(
             f"{k}={_quote(str(v))}\n" for k, v in set_up.items()) \
-            + 'log() { echo "[t] $*" >> "$LOG_FILE"; }\n' + body \
+            + 'log() { echo "[t] $*" >> "$LOG_FILE"; }\nwith_graph_secret() { "$@"; }\n' + body \
             + '\nprintf "%s\\0" "$CLAUDE_OUTPUT" "$VALIDATION" "$RUN_FAILED_WHY" "$LIST_DIGEST_DISPOSITION" "$AUDIT_SUMMARY"\n'
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=300,
                            stdin=subprocess.DEVNULL, env=self.env(), cwd=str(self.root))

@@ -190,6 +190,38 @@ def test_the_secret_file_is_written_from_the_environment_never_an_argument(tmp_p
     assert (tmp_path / "copy").read_text() == "made-up-secret"
 
 
+def test_a_mediated_run_gives_the_graph_secret_to_the_owners_mail_steps_alone(tmp_path):
+    """Regression (2027-01-02): with mediation on, run-agent.sh dropped the
+    secret for the whole run, so on an app that signs in with one the
+    preprocessor could not renew its token ("Graph token expired") and the
+    morning briefing ran on the day before's data. The block as written: no
+    child has the secret but one run through with_graph_secret."""
+    src = (ROOT / "run-agent.sh").read_text()
+    start = src.index('if EA_DIR="$EA_DIR" RA_DIR=')
+    block = src[start:src.index("# Use project venv if available", start)]
+    pre = tmp_path / "preprocessor"
+    pre.mkdir()
+    script = tmp_path / "run.sh"
+    script.write_text("set -euo pipefail\nEA_DIR=x\n" + block + """
+say() { python3 -c 'import os; print(os.environ.get("GRAPH_CLIENT_SECRET", "none"), os.environ.get("EA_DIR", ""))'; }
+say
+EA_DIR=y with_graph_secret python3 -c 'import os; print(os.environ.get("GRAPH_CLIENT_SECRET", "none"), os.environ["EA_DIR"])'
+env | grep -c made-up-secret || true
+say
+""")
+    for on, want in ((True, ["none", "made-up-secret y", "0", "none"]),
+                     (False, ["made-up-secret", "made-up-secret y", "1", "made-up-secret"])):
+        (pre / "mail_mediation.py").write_text(f"def mediation_active_for_resident(): return {on}\n")
+        env = {k: v for k, v in os.environ.items() if k != "EA_DIR"}
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True,
+                           env=dict(env, GRAPH_CLIENT_SECRET="made-up-secret"))
+        assert r.returncode == 0, r.stderr
+        assert [ln.strip() for ln in r.stdout.splitlines()] == want
+    used = re.findall(r'with_graph_secret "\$PYTHON3" "([^"]+)"( [a-z]+)?', src)
+    assert used == [("$PREPROCESS", ""), ("$SCRIPT_DIR/preprocessor/open_claims_audit.py", " prepare"),
+                    ("$SCRIPT_DIR/preprocessor/list_digest.py", " archive")]
+
+
 # ── the cron lines' python3 (#865) ───────────────────────────────────
 
 def _doctor():
